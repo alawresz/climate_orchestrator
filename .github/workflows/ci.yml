@@ -135,7 +135,7 @@ jobs:
           --cov-report=xml --cov-report=term-missing
           --junitxml=junit.xml -o junit_family=legacy
       - name: Upload coverage to Codecov
-        uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1
+        uses: codecov/codecov-action@84b928902c8a96b3233d9019a0c1384c2a593d32 # v7.2.0
         with:
           files: coverage.xml
           # Public repos upload tokenless; add the secret if uploads start failing.
@@ -146,7 +146,7 @@ jobs:
         # dedicated test-results-action is deprecated; the main action handles
         # JUnit uploads via report_type since v5.
         if: ${{ !cancelled() }}
-        uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1
+        uses: codecov/codecov-action@84b928902c8a96b3233d9019a0c1384c2a593d32 # v7.2.0
         with:
           report_type: test_results
           files: junit.xml
