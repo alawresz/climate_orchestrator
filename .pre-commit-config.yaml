@@ -12,6 +12,8 @@ repos:
       - id: trailing-whitespace
       - id: check-json
       - id: check-yaml
+        # mkdocs.yml has a `!!python/name` tag, which the safe loader rejects.
+        args: [--unsafe]
   - repo: https://github.com/pre-commit/mirrors-mypy
     rev: v2.5.0
     hooks:
