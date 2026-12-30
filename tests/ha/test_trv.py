@@ -18,6 +18,12 @@ def test_offset_makes_trv_track_area() -> None:
     assert local_offset(21.0, 19.5) == 1.5
 
 
+def test_offset_accounts_for_the_active_calibration() -> None:
+    """The reported reading already contains the active calibration."""
+    assert local_offset(17.0, 17.0, -5.0) == -5.0
+    assert local_offset(17.0, 19.0, -5.0) == -7.0
+
+
 def test_offset_none_when_data_missing() -> None:
     """Missing either temperature yields no offset."""
     assert local_offset(None, 20.0) is None

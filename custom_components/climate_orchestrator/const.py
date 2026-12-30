@@ -146,6 +146,9 @@ EVENT_TYPE_OVERRIDE_ENDED: Final = "manual_override_ended"
 # the whole-home climate entity reasserts control over every device at once.
 MANUAL_OVERRIDE_DURATION_DEFAULT: Final = 60.0  # minutes
 MANUAL_OVERRIDE_DURATION_MAX: Final = 480.0
+# After a write, Zigbee TRVs report old and new setpoints in mixed order for up
+# to about 5 s. A stale report in that time is not a human.
+OVERRIDE_SETTLE_SECONDS: Final = 30.0
 
 # Post-restart warm-up window. Until a managed device first reports a usable
 # temperature, the orchestrator reports ``initializing`` for this long and holds
@@ -221,6 +224,12 @@ AC_COOL_KICK: Final = 1.0
 AC_SETPOINT_MIN_CHANGE: Final = 0.5
 AC_SETPOINT_MIN_INTERVAL_SECONDS: Final = 180.0
 AC_SETPOINT_KEEPALIVE_SECONDS: Final = 900.0
+
+# TRV calibration write throttling. Each write costs a radio wake-up and usually
+# a valve motor move, so a smaller drift is not worth the battery. The interval
+# must outlast the TRV's report delay (about a minute on battery Zigbee).
+OFFSET_MIN_CHANGE: Final = 0.5
+OFFSET_MIN_INTERVAL_SECONDS: Final = 300.0
 
 # Adaptive comfort: max cool-edge shift (°C), the onset bias (°C) relative to
 # the cool edge, the smoothing "response" (°C of outdoor excess for ~63% of the

@@ -96,7 +96,9 @@ device. A positive offset shifts that area's whole band up — the room runs
 warmer (heats sooner, releases later); negative runs it cooler. It's applied in
 the engine by subtracting the offset from the area's *local* effective reading
 only (clamped to `[MIN_TEMP, MAX_TEMP]`), never the home average — so it biases
-just that room without distorting the whole-home OR-trigger.
+just that room without distorting the whole-home OR-trigger. The setpoint sent
+to the device and the MPC target move by the same offset. Without that, a TRV
+closes at the unshifted target while the engine still asks for heat.
 
 ## Comfort index (humidity use)
 

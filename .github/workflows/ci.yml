@@ -78,7 +78,7 @@ jobs:
         with:
           persist-credentials: false
       - name: Install uv (with Python 3.14, HA's runtime)
-        uses: astral-sh/setup-uv@1c37ad07a6a961277cf70c0d37d6f313000f5884 # v10.3.0
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           python-version: "3.14"
       - name: Lockfile in sync with pyproject.toml
@@ -118,7 +118,7 @@ jobs:
         with:
           persist-credentials: false
       - name: Install uv (with Python 3.14, HA's runtime)
-        uses: astral-sh/setup-uv@1c37ad07a6a961277cf70c0d37d6f313000f5884 # v10.3.0
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           python-version: "3.14"
       - name: Install dependencies
@@ -167,7 +167,7 @@ jobs:
           # per-page "last updated" dates from git log.
           fetch-depth: 0
       - name: Install uv
-        uses: astral-sh/setup-uv@1c37ad07a6a961277cf70c0d37d6f313000f5884 # v10.3.0
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           python-version: "3.14"
       - name: MkDocs build (strict)
@@ -201,9 +201,6 @@ jobs:
       # Same accepted risk as hassfest: validation-only, read-only token.
       - uses: hacs/action@main # zizmor: ignore[unpinned-uses]
         with:
+          # Do not add `ignore`: the Marketplace catalog (hacs/default) rejects
+          # repositories that skip a check.
           category: integration
-          # The HACS brands check looks for the domain in home-assistant/brands;
-          # since HA 2026.3 the icons ship inside the integration instead
-          # (custom_components/climate_orchestrator/brand/), which takes
-          # priority over the CDN. Keep ignoring the upstream-repo check.
-          ignore: brands

@@ -6,7 +6,7 @@
 [![Docs](https://github.com/alawresz/climate_orchestrator/actions/workflows/docs.yml/badge.svg)](https://alawresz.github.io/climate_orchestrator/)
 [![OpenSSF Best Practices](https://www.bestpractices.dev/projects/13105/badge)](https://www.bestpractices.dev/projects/13105)
 [![OpenSSF Scorecard](https://api.scorecard.dev/projects/github.com/alawresz/climate_orchestrator/badge)](https://scorecard.dev/viewer/?uri=github.com/alawresz/climate_orchestrator)
-[![HACS](https://img.shields.io/badge/HACS-Custom-41BDF5.svg)](https://github.com/hacs/integration)
+[![Marketplace](https://img.shields.io/badge/Marketplace-Custom-41BDF5.svg)](https://www.home-assistant.io/integrations/marketplace/)
 [![Ruff](https://img.shields.io/endpoint?url=https://raw.githubusercontent.com/astral-sh/ruff/main/assets/badge/v2.json)](https://github.com/astral-sh/ruff)
 
 One thermostat for the whole house. Instead of controlling each radiator valve
@@ -40,14 +40,15 @@ toggles and numbers; there's no YAML to write.
 
 ## Installation
 
-Via [HACS](https://hacs.xyz/) (recommended):
+Via the [Marketplace](https://www.home-assistant.io/integrations/marketplace/)
+(Home Assistant 2026.11 or newer) or [HACS](https://hacs.xyz/) (older versions):
 
-[![Open your Home Assistant instance and add this repository to HACS.](https://my.home-assistant.io/badges/hacs_repository.svg)](https://my.home-assistant.io/redirect/hacs_repository/?owner=alawresz&repository=climate_orchestrator&category=integration)
+[![Open your Home Assistant instance and open this repository in the Marketplace or HACS.](https://my.home-assistant.io/badges/hacs_repository.svg)](https://my.home-assistant.io/redirect/hacs_repository/?owner=alawresz&repository=climate_orchestrator&category=integration)
 
-1. Click the button above (it opens HACS with this repository pre-filled), or
-   add it manually: HACS → ⋮ → **Custom repositories** → add
-   `https://github.com/alawresz/climate_orchestrator` as type **Integration**.
-2. Search for **Climate Orchestrator**, download it, and restart Home Assistant.
+1. Click the button above. It opens the Marketplace on Home Assistant 2026.11 or
+   newer, and HACS on older versions. The Marketplace needs a GitHub connection
+   to add this repository.
+2. Install **Climate Orchestrator**. With HACS, also restart Home Assistant.
 3. **Settings → Devices & Services → Add Integration → Climate Orchestrator**,
    then pick your TRV and AC `climate` entities.
 

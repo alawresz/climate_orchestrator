@@ -94,6 +94,14 @@ class AcSetpoint:
 
 
 @dataclass(frozen=True, slots=True)
+class OffsetWrite:
+    """The TRV reading a calibration was computed from, and when it was written."""
+
+    reported: float | None
+    written_at: float
+
+
+@dataclass(frozen=True, slots=True)
 class RuntimeSample:
     """One (monotonic time, was-running) sample for the cycle/runtime counters."""
 
@@ -112,6 +120,10 @@ class Band:
     def target(self) -> float:
         """The neutral midpoint (used only as a safety cap for the targets)."""
         return (self.heat_edge + self.cool_edge) / 2
+
+    def shifted(self, offset: float) -> Band:
+        """Move both edges by ``offset`` (positive runs the room warmer)."""
+        return Band(self.heat_edge + offset, self.cool_edge + offset)
 
     def heat_target(self, tolerance: float) -> float:
         """Heating control target: just above the heat edge (trigger + tolerance).

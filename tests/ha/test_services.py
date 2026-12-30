@@ -21,6 +21,7 @@ from tests.conftest import AREA_TEMP_SENSOR, TRV_ENTITY
 from tests.ha.helpers import (
     maintenance_clock,
     runtime,
+    select_calibration_mode,
     set_desired_preset,
     set_maintenance_clock,
     set_maintenance_running,
@@ -48,6 +49,28 @@ async def test_valve_maintenance_cycles_the_valve(
     ]
     assert 100.0 in written
     assert 0.0 in written
+
+
+@pytest.mark.parametrize("mode", ["target", "offset"])
+async def test_valve_maintenance_restores_the_opening_without_mpc(
+    hass: HomeAssistant,
+    config_entry: MockConfigEntry,
+    living_area: str,
+    mode: str,
+) -> None:
+    """Only MPC writes the valve each cycle; the other modes would stay at 0%."""
+    coordinator = await setup_trv_with_number(
+        hass, config_entry, living_area, number_value="60"
+    )
+    await select_calibration_mode(hass, config_entry.entry_id, mode)
+    set_value = async_mock_service(hass, "number", "set_value")
+
+    await coordinator.async_run_valve_maintenance(dwell=0)
+    await hass.async_block_till_done()
+
+    assert [
+        c.data["value"] for c in set_value if c.data[ATTR_ENTITY_ID] == VALVE_NUMBER
+    ] == [100.0, 0.0, 60.0]
 
 
 async def test_run_valve_maintenance_service(

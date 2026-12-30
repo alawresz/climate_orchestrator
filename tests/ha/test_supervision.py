@@ -28,6 +28,7 @@ from tests.conftest import AREA_TEMP_SENSOR, TRV_ENTITY
 from tests.ha.helpers import (
     refresh,
     runtime,
+    settle_command,
 )
 
 _TRV_ATTRS = {"hvac_modes": ["off", "heat"]}
@@ -56,6 +57,7 @@ async def _establish_compliance(
     hass.states.async_set(TRV_ENTITY, "off", _TRV_ATTRS)
     await hass.async_block_till_done()
     assert runtime(coordinator, TRV_ENTITY).override_until is None
+    settle_command(coordinator, TRV_ENTITY)
     return coordinator, set_hvac, set_temp
 
 
@@ -285,15 +287,21 @@ async def test_setpoint_change_also_triggers_override(
     await hass.async_block_till_done()
     assert runtime(coordinator, TRV_ENTITY).override_until is None
 
-    hass.states.async_set(
-        TRV_ENTITY,
-        command.hvac_mode.value,
-        {
-            **_TRV_ATTRS,
-            "temperature": command.target_temp + 2.0,
-            "target_temp_step": 0.5,
-        },
-    )
+    # A report of the old setpoint right after our write is a late echo.
+    touched = {
+        **_TRV_ATTRS,
+        "temperature": command.target_temp + 2.0,
+        "target_temp_step": 0.5,
+    }
+    complied = {**touched, "temperature": command.target_temp}
+    hass.states.async_set(TRV_ENTITY, command.hvac_mode.value, touched)
+    await hass.async_block_till_done()
+    assert runtime(coordinator, TRV_ENTITY).override_until is None
+
+    hass.states.async_set(TRV_ENTITY, command.hvac_mode.value, complied)
+    await hass.async_block_till_done()
+    settle_command(coordinator, TRV_ENTITY)
+    hass.states.async_set(TRV_ENTITY, command.hvac_mode.value, touched)
     await hass.async_block_till_done()
     assert runtime(coordinator, TRV_ENTITY).override_until is not None
 

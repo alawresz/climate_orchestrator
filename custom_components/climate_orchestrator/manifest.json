@@ -1,6 +1,7 @@
 {
   "domain": "climate_orchestrator",
   "name": "Climate Orchestrator",
+  "categories": ["climate"],
   "codeowners": ["@alawresz"],
   "config_flow": true,
   "dependencies": [],
@@ -10,5 +11,5 @@
   "issue_tracker": "https://github.com/alawresz/climate_orchestrator/issues",
   "quality_scale": "platinum",
   "requirements": ["scipy>=1.11,<2"],
-  "version": "0.33.2"
+  "version": "0.33.3"
 }

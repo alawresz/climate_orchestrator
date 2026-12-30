@@ -81,6 +81,26 @@ def _read_sensor(
     return value, False
 
 
+def _undo_truncation(
+    entity_id: str, value: float, last_decimal: dict[str, float]
+) -> float:
+    """Replace a truncated reading with the last one that had decimals.
+
+    The Aqara FP300 repeats its reading each hour with the decimals cut off
+    (20.97 as 20) and holds it for up to an hour, which starts heating in a
+    warm room. A true whole number is held back by less than 1 degree, and only
+    until the next report.
+    """
+    if not value.is_integer():
+        last_decimal[entity_id] = value
+        return value
+    previous = last_decimal.get(entity_id)
+    if previous is not None and int(previous) == value:
+        return previous
+    last_decimal.pop(entity_id, None)
+    return value
+
+
 @callback
 def _is_available(hass: HomeAssistant, entity_id: str) -> bool:
     """Whether a managed device entity is currently usable."""
@@ -147,11 +167,14 @@ def build_snapshot(
     home_humidity_sensor: str | None = None,
     max_age_seconds: float = 0.0,
     now: datetime | None = None,
+    last_decimal: dict[str, float] | None = None,
 ) -> SmartClimateData:
     """Build the per-cycle snapshot from the current HA state.
 
     Area sensors older than ``max_age_seconds`` are treated as missing and
     collected into ``stale_sensors`` (so a frozen sensor doesn't drive control).
+    ``last_decimal`` is the caller's memory between snapshots for
+    ``_undo_truncation``.
     """
     area_reg = ar.async_get(hass)
     when = now if now is not None else dt_util.utcnow()
@@ -163,6 +186,8 @@ def build_snapshot(
             return None
         if entity_id not in value_cache:
             val, is_stale = _read_sensor(hass, entity_id, when, max_age_seconds)
+            if val is not None and last_decimal is not None:
+                val = _undo_truncation(entity_id, val, last_decimal)
             value_cache[entity_id] = val
             if is_stale:
                 stale.add(entity_id)

@@ -29,6 +29,7 @@ from .const import (
     EVENT_TYPE_IGNORING_STARTED,
     EVENT_TYPE_OVERRIDE_ENDED,
     EVENT_TYPE_OVERRIDE_STARTED,
+    OVERRIDE_SETTLE_SECONDS,
     TARGET_TEMP_STEP,
 )
 from .devices.model import Mode
@@ -135,6 +136,11 @@ class DeviceSupervisor:
             return  # an area sensor, not a managed device
         runtime = devices.get(entity_id)
         if runtime is None or (command := runtime.command) is None:
+            return
+        if (
+            runtime.commanded_at is not None
+            and time.monotonic() - runtime.commanded_at < OVERRIDE_SETTLE_SECONDS
+        ):
             return
         duration_min = clamped_number_value(
             self._hass, self._entry_id, "manual_override_duration"

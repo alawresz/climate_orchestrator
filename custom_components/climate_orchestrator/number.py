@@ -138,6 +138,8 @@ class SmartClimateAreaOffsetNumber(_RestoredSettingNumber):
     _attr_native_min_value = -AREA_BAND_OFFSET_LIMIT
     _attr_native_max_value = AREA_BAND_OFFSET_LIMIT
     _attr_native_step = TARGET_TEMP_STEP
+    # A box opens the phone number keypad, which has no minus key.
+    _attr_mode = NumberMode.SLIDER
 
     def __init__(
         self,

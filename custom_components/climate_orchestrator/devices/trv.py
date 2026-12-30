@@ -14,6 +14,7 @@ from homeassistant.helpers import entity_registry as er
 from ..control.numeric import clamp
 
 VALVE_OPENING_HINTS = ("valve_opening_degree", "valve_opening", "valve_position")
+VALVE_CLOSING_HINTS = ("valve_closing_degree",)
 LOCAL_CALIBRATION_HINTS = (
     "local_temperature_calibration",
     "temperature_calibration",
@@ -43,14 +44,16 @@ def find_related_number(
 
 
 def local_offset(
-    area_temp: float | None, trv_internal_temp: float | None
+    area_temp: float | None,
+    trv_reported_temp: float | None,
+    active_offset: float = 0.0,
 ) -> float | None:
     """Offset that makes the TRV behave as if it read the area temperature.
 
-    ``effective = trv_internal + offset``, so ``offset = area - trv_internal``,
-    clamped to a sane range.
+    ``trv_reported_temp`` already includes ``active_offset``. Leave it out and
+    the result alternates between the correction and zero on every cycle.
     """
-    if area_temp is None or trv_internal_temp is None:
+    if area_temp is None or trv_reported_temp is None:
         return None
-    offset = area_temp - trv_internal_temp
+    offset = active_offset + area_temp - trv_reported_temp
     return round(clamp(offset, -_MAX_OFFSET, _MAX_OFFSET), 1)
