@@ -1,11 +1,28 @@
 # Installation
 
-## Via HACS (recommended)
+## Via the Marketplace or HACS (recommended)
 
-[![Open your Home Assistant instance and add this repository to HACS.](https://my.home-assistant.io/badges/hacs_repository.svg)](https://my.home-assistant.io/redirect/hacs_repository/?owner=alawresz&repository=climate_orchestrator&category=integration)
+HACS is built into Home Assistant 2026.11 and newer as the **Marketplace**. If
+you installed this integration through HACS, the upgrade to 2026.11 keeps it and
+its settings. Connect GitHub in the Marketplace to continue to get updates.
 
-1. Click the button above (it opens HACS with this repository pre-filled), or add
-   it manually in HACS → **⋮ → Custom repositories**:
+[![Open your Home Assistant instance and open this repository in the Marketplace or HACS.](https://my.home-assistant.io/badges/hacs_repository.svg)](https://my.home-assistant.io/redirect/hacs_repository/?owner=alawresz&repository=climate_orchestrator&category=integration)
+
+The button opens the Marketplace on Home Assistant 2026.11 or newer, and HACS on
+older versions.
+
+### Marketplace (Home Assistant 2026.11 or newer)
+
+1. Click the button above, or go to **Settings → Marketplace → Add from link**
+   and enter `https://github.com/alawresz/climate_orchestrator`. The Marketplace
+   needs a GitHub connection to add this repository.
+2. Install **Climate Orchestrator**. The first install does not need a restart.
+3. **Settings → Devices & Services → Add Integration → "Climate Orchestrator"**.
+
+### HACS (Home Assistant 2026.10 or older)
+
+1. Click the button above, or add the repository manually in HACS →
+   **⋮ → Custom repositories**:
    `https://github.com/alawresz/climate_orchestrator`, category **Integration**.
 2. Search for **Climate Orchestrator** in HACS, download it, then **fully
    restart** Home Assistant.
@@ -37,17 +54,18 @@ the advanced TRV name hints — later via the integration's **Configure**
 
 ## Upgrading
 
-Upgrade through HACS as usual (download the new version, then restart Home
-Assistant). To test prereleases, enable *Show beta versions* on the integration
-in HACS. All tunables and learned state (MPC models, adaptive values) persist
-across restarts, so an upgrade resumes where it left off.
+Install the new version from **Settings → Updates**, then restart Home
+Assistant. To test prereleases, select **Include pre-releases** in the menu of
+the integration in the Marketplace, or enable *Show beta versions* in HACS. All
+tunables and learned state (MPC models, adaptive values) persist across
+restarts, so an upgrade resumes where it left off.
 
 ## Removal
 
 1. Go to **Settings → Devices & services → Climate Orchestrator**, open the
    entry's menu (⋮) and choose **Delete**. The integration's persisted learned
    state (MPC models, adaptive values) is cleaned up automatically.
-2. Remove the repository from HACS (or delete
+2. Remove the integration from the Marketplace or HACS (or delete
    `custom_components/climate_orchestrator/` for a manual install) and restart
    Home Assistant.
 3. Your TRVs and ACs simply stop being orchestrated — they keep their last
