@@ -2,6 +2,14 @@
 
 <!-- version list -->
 
+## v0.35.0 (2026-12-30)
+
+### Features
+
+- Raise the minimum Home Assistant version to 2026.3
+  ([`b796ad5`](https://github.com/alawresz/climate_orchestrator/commit/b796ad5f73395cd1220a2a8c0e1ce651f09d3885))
+
+
 ## v0.34.1 (2026-12-30)
 
 ### Bug Fixes
