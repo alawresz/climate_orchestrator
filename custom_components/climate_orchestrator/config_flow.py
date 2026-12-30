@@ -140,9 +140,10 @@ class SmartClimateConfigFlow(ConfigFlow, domain=DOMAIN):
             else:
                 return self.async_create_entry(title=DEFAULT_TITLE, data=user_input)
 
+        # HA 2026.10+ types this as probatio, which older supported HA does not ship.
         return self.async_show_form(
             step_id="user",
-            data_schema=_build_schema(user_input or {}),
+            data_schema=_build_schema(user_input or {}),  # type: ignore[arg-type]
             errors=errors,
         )
 
@@ -172,6 +173,6 @@ class SmartClimateOptionsFlow(OptionsFlow):
         current = {**self.config_entry.data, **self.config_entry.options}
         return self.async_show_form(
             step_id="init",
-            data_schema=_build_schema(user_input or current),
+            data_schema=_build_schema(user_input or current),  # type: ignore[arg-type]
             errors=errors,
         )

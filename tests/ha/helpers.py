@@ -133,11 +133,12 @@ async def setup_trv_with_number(
         config_entry_id=config_entry.entry_id,
         identifiers={("climate_orchestrator_test", "trv1")},
     )
+    # HA 2026.10+ rejects an area on an entity that has no name of its own.
+    dr.async_get(hass).async_update_device(device.id, area_id=area_id)
     registry = er.async_get(hass)
-    climate = registry.async_get_or_create(
+    registry.async_get_or_create(
         "climate", "test", "u_trv1", suggested_object_id="trv_1", device_id=device.id
     )
-    registry.async_update_entity(climate.entity_id, area_id=area_id)
     registry.async_get_or_create(
         "number",
         "test",

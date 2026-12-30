@@ -141,7 +141,8 @@ def profile_for_entity(hass: HomeAssistant, entity_id: str) -> DeviceProfile:
     model: str | None = None
     if entry.device_id is not None:
         device = dr.async_get(hass).async_get(entry.device_id)
-        if device is not None:
+        # HA 2026.10+ can return a child device, which has no manufacturer or model.
+        if isinstance(device, dr.DeviceEntry):
             manufacturer = device.manufacturer
             model = device.model
     return resolve_profile(
