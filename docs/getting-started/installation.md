@@ -69,6 +69,10 @@ restarts, so an upgrade resumes where it left off.
    `custom_components/climate_orchestrator/` for a manual install) and restart
    Home Assistant.
 3. Your TRVs and ACs simply stop being orchestrated — they keep their last
-   commanded state and return to manual control.
+   commanded mode and setpoint and return to manual control. The valve limits and
+   the calibration of each TRV go back to
+   [the values from before](../guides/hardware.md#driving-the-radiators-trv-calibration-modes).
+   Make sure that the TRVs are online when you delete the entry. If one is offline,
+   the log names the numbers to set by hand.
 
 Next: [First setup](first-setup.md)

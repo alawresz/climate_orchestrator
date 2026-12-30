@@ -49,10 +49,18 @@ discovery hints are configurable in the options dialog for other brands),
     devices. Validate on your hardware before trusting it on the radiators —
     `target` is the safe baseline.
 
-When you change from `mpc` to a different mode, Climate Orchestrator sets the valve
-opening back to 100% the next time the room needs heat. The TRV then controls its
-own valve again. When you change from `offset` to a different mode, it sets the
-calibration back to 0.
+Climate Orchestrator saves each TRV number before it writes to it the first time. It
+writes the saved value back when you change to a mode that does not use that number,
+after valve maintenance, when you remove the TRV from the options, and when you
+remove the integration. If a number cannot be read, Climate Orchestrator does not
+write to it.
+
+!!! note "Upgrade from 0.35.1 or earlier"
+
+    These releases did not save your values. If the TRV is in `mpc` or `offset` mode
+    at the upgrade, Climate Orchestrator writes back valve limits of 100% and a
+    calibration of 0 instead. If you had other values, set them again after you
+    change the mode.
 
 In `mpc` mode, a TRV with a `valve_closing_degree` number (SONOFF TRVZB) gets both
 limits: opening `X` and closing `100 − X`. Do not set these two numbers by hand in

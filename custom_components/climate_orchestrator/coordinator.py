@@ -85,6 +85,7 @@ from .control.throttle import throttle_setpoint
 from .devices.adapter import ClimateAdapter
 from .devices.command import build_command
 from .devices.model import DeviceCommand, Mode, Writes
+from .devices.original_numbers import OriginalNumbers
 from .devices.profiles import profile_for_entity
 from .devices.reconcile import reconcile
 from .devices.trv import (
@@ -118,12 +119,13 @@ from .sensing.registry import build_snapshot
 from .settings import (
     RuntimeSettings,
     area_band_offset,
+    calibration_mode_known,
     clamped_number_value,
     enabled_presets,
     resolve_settings,
 )
 from .supervision import DeviceSupervisor
-from .util import as_float, float_state
+from .util import as_float, finite_floats, float_state
 from .windows import WindowMonitor
 
 if TYPE_CHECKING:
@@ -175,9 +177,6 @@ class DeviceRuntime:
 
     commanded_at: float | None = None
     """Monotonic time of the last climate write (manual-override detection)."""
-
-    calibrated: bool = False
-    """Whether offset mode owns the TRV's calibration (reset it on leaving)."""
 
     offset_write: OffsetWrite | None = None
     """Last calibration write in offset mode, for write throttling."""
@@ -260,17 +259,6 @@ def _build_global_input(
     )
 
 
-def _finite_floats(value: object) -> dict[str, float]:
-    """Keep the usable numbers of a persisted mapping, which may be corrupt."""
-    if not isinstance(value, dict):
-        return {}
-    return {
-        k: float(v)
-        for k, v in value.items()
-        if isinstance(v, int | float) and math.isfinite(v)
-    }
-
-
 class SmartClimateCoordinator(DataUpdateCoordinator[SmartClimateData]):
     """Coordinate sensor resolution and (later) control for the whole home."""
 
@@ -333,6 +321,7 @@ class SmartClimateCoordinator(DataUpdateCoordinator[SmartClimateData]):
             mpc_payload=self._mpc_persist_data,
             state_payload=self._state_persist_data,
         )
+        self._numbers = OriginalNumbers(hass, entry.entry_id)
         # Cached scipy-backed MPC module (see _async_mpc_module).
         self._mpc_module: ModuleType | None = None
 
@@ -422,6 +411,7 @@ class SmartClimateCoordinator(DataUpdateCoordinator[SmartClimateData]):
                         trv_id,
                     )
         maint = await self._stores.load_state()
+        await self._numbers.async_load(legacy_trvs=self.trv_ids if maint else ())
         if maint:
             # isfinite: Python's json happily round-trips NaN/Infinity, so a
             # corrupted store could otherwise poison comparisons downstream.
@@ -433,7 +423,7 @@ class SmartClimateCoordinator(DataUpdateCoordinator[SmartClimateData]):
                 maint["rmot"]
             ):
                 self._adaptation.rmot = float(maint["rmot"])
-            for k, v in _finite_floats(maint.get("ac_bias_integral")).items():
+            for k, v in finite_floats(maint.get("ac_bias_integral")).items():
                 if k in managed:
                     self._runtime(k).ac_bias_integral = v
             if isinstance(demand := maint.get("last_demand"), dict):
@@ -442,7 +432,7 @@ class SmartClimateCoordinator(DataUpdateCoordinator[SmartClimateData]):
                 for k, v in demand.items():
                     if k in managed and v in set(Demand):
                         self._runtime(k).demand = Demand(v)
-            self._last_decimal = _finite_floats(maint.get("last_decimal"))
+            self._last_decimal = finite_floats(maint.get("last_decimal"))
 
     @callback
     def _state_persist_data(self) -> dict[str, Any]:
@@ -784,40 +774,80 @@ class SmartClimateCoordinator(DataUpdateCoordinator[SmartClimateData]):
         opening (a common cause of a TRV that "stays open" and keeps heating).
         """
         mode = ctx.settings.calibration_mode
-        writes: list[Coroutine[Any, Any, None]] = []
-        if mode == CALIBRATION_OFFSET:
-            self._runtime(entity_id).calibrated = True
-        else:
-            writes = self._reset_offset_writes(entity_id)
-        if decision.demand is not Demand.HEAT:
-            return writes + self._idle_valve_writes(entity_id, ctx)
-        if mode == CALIBRATION_MPC:
-            return writes + self._mpc_valve_writes(
-                entity_id, reading.area_temperature, ctx
-            )
-        writes += self._release_valve_writes(entity_id)
-        if mode == CALIBRATION_OFFSET:
-            writes += self._offset_writes(entity_id, reading.area_temperature, adapter)
-        return writes
-
-    def _reset_offset_writes(self, entity_id: str) -> list[Coroutine[Any, Any, None]]:
-        """Clear the calibration that offset mode left on the TRV.
-
-        It was correct only for the radiator temperature at that moment. Left
-        in place, a cold TRV can read 30 degrees and refuse to heat.
-        """
         runtime = self._runtime(entity_id)
-        if not runtime.calibrated:
-            return []
-        number = find_related_number(
-            self.hass, entity_id, self._calibration_hints_for(entity_id)
-        )
-        return [] if number is None else [self._reset_offset(runtime, number)]
+        if mode != CALIBRATION_MPC:
+            runtime.valve = None
+        if mode != CALIBRATION_OFFSET:
+            runtime.offset_write = None
+        if decision.demand is not Demand.HEAT:
+            return self._idle_valve_writes(entity_id, ctx)
+        if mode == CALIBRATION_MPC:
+            return self._mpc_valve_writes(entity_id, reading.area_temperature, ctx)
+        if mode == CALIBRATION_OFFSET:
+            return self._offset_writes(entity_id, reading.area_temperature, adapter)
+        return []
 
-    async def _reset_offset(self, runtime: DeviceRuntime, number: str) -> None:
-        await self._write_number_if_changed(number, 0.0)
-        runtime.calibrated = False
-        runtime.offset_write = None
+    @callback
+    def _valve_numbers(self, trv_id: str) -> tuple[str | None, str | None]:
+        """Find the TRV's opening and closing limit numbers."""
+        return (
+            find_related_number(self.hass, trv_id, self._valve_hints_for(trv_id)),
+            find_related_number(self.hass, trv_id, VALVE_CLOSING_HINTS),
+        )
+
+    async def _restore_unused_numbers(self) -> None:
+        """Give back each TRV number that the current mode does not control.
+
+        This covers a mode change, a TRV removed from the options, and a restart
+        during valve maintenance. A stale calibration of 8.5 makes a cold TRV
+        read 30 degrees, so it never heats.
+        """
+        # Before the select is restored, its mode reads as the default. Acting
+        # on that would move every MPC valve at each start.
+        if not calibration_mode_known(self.hass, self.entry.entry_id):
+            return
+        mode = self.current_settings().calibration_mode
+        keep: set[str | None] = set()
+        for trv_id in self.trv_ids:
+            if mode == CALIBRATION_MPC:
+                keep.update(self._valve_numbers(trv_id))
+            elif mode == CALIBRATION_OFFSET:
+                hints = self._calibration_hints_for(trv_id)
+                keep.add(find_related_number(self.hass, trv_id, hints))
+        await self._numbers.async_restore({n for n in keep if n is not None})
+
+    async def _adopt_legacy_numbers(self, data: SmartClimateData) -> None:
+        """Choose what to give back where an older release already wrote.
+
+        The user's values are lost there. A closed MPC valve is the worst guess,
+        because the TRV could not heat after leaving the mode, so use the TRVZB
+        defaults: valve limits 100 and calibration 0.
+        """
+        if not self._numbers.legacy or not calibration_mode_known(
+            self.hass, self.entry.entry_id
+        ):
+            return
+        mode = self.current_settings().calibration_mode
+        for trv_id in self._numbers.legacy & data.available_devices:
+            values: dict[str, float] = {}
+            opening, closing = self._valve_numbers(trv_id)
+            if opening is not None and (
+                mode == CALIBRATION_MPC or self._runtime(trv_id).mpc is not None
+            ):
+                values[opening] = 100.0
+                if closing is not None:
+                    limits = [float_state(self.hass, n) for n in (opening, closing)]
+                    if None in limits:
+                        continue
+                    # Releases before 0.33.3 did not write the closing limit.
+                    if sum(v for v in limits if v is not None) == 100.0:
+                        values[closing] = 100.0
+            if mode == CALIBRATION_OFFSET:
+                hints = self._calibration_hints_for(trv_id)
+                number = find_related_number(self.hass, trv_id, hints)
+                if number is not None:
+                    values[number] = 0.0
+            await self._numbers.async_adopt(trv_id, values)
 
     async def _write_valve(self, entity_id: str, number: str, pct: float) -> None:
         """Hold the valve at ``pct``, whatever the TRV's own loop wants.
@@ -826,35 +856,12 @@ class SmartClimateCoordinator(DataUpdateCoordinator[SmartClimateData]):
         heat and ``100 - closing`` when it does not. Set only the first, and
         with closing at 0 the valve is fully open at a commanded 0%.
         """
-        await self._write_number_if_changed(number, pct)
-        closing = find_related_number(self.hass, entity_id, VALVE_CLOSING_HINTS)
-        if closing is not None:
-            await self._write_number_if_changed(closing, 100.0 - pct)
-
-    def _release_valve_writes(self, entity_id: str) -> list[Coroutine[Any, Any, None]]:
-        """Reopen a valve that MPC left throttled, so the TRV can heat again.
-
-        Only while heating: on a TRV that treats the number as a direct
-        position, reopening an idle valve would heat the room.
-        """
-        runtime = self._runtime(entity_id)
-        if runtime.mpc is None and runtime.valve is None:
-            return []
-        number = find_related_number(
-            self.hass, entity_id, self._valve_hints_for(entity_id)
-        )
-        if number is None:
-            return []
-        return [self._release_valve(entity_id, runtime, number)]
-
-    async def _release_valve(
-        self, entity_id: str, runtime: DeviceRuntime, number: str
-    ) -> None:
-        await self._write_number_if_changed(number, 100.0)
-        closing = find_related_number(self.hass, entity_id, VALVE_CLOSING_HINTS)
-        if closing is not None:
-            await self._write_number_if_changed(closing, 100.0)
-        runtime.valve = None
+        _, closing = self._valve_numbers(entity_id)
+        for limit, value in ((number, pct), (closing, 100.0 - pct)):
+            if limit is not None and await self._numbers.async_take_over(
+                entity_id, limit
+            ):
+                await self._write_number_if_changed(limit, value)
 
     def _idle_valve_writes(
         self, entity_id: str, ctx: CycleContext
@@ -985,17 +992,15 @@ class SmartClimateCoordinator(DataUpdateCoordinator[SmartClimateData]):
             or time.monotonic() - last.written_at < OFFSET_MIN_INTERVAL_SECONDS
         ):
             return []
-        return [self._write_offset(runtime, number, offset, reported)]
+        return [self._write_offset(entity_id, number, offset, reported)]
 
     async def _write_offset(
-        self,
-        runtime: DeviceRuntime,
-        number: str,
-        offset: float,
-        reported: float | None,
+        self, entity_id: str, number: str, offset: float, reported: float | None
     ) -> None:
+        if not await self._numbers.async_take_over(entity_id, number):
+            return
         await self._write_number(number, offset)
-        runtime.offset_write = OffsetWrite(
+        self._runtime(entity_id).offset_write = OffsetWrite(
             reported=reported, written_at=time.monotonic()
         )
 
@@ -1392,6 +1397,9 @@ class SmartClimateCoordinator(DataUpdateCoordinator[SmartClimateData]):
         settings = self._cycle_settings = resolve_settings(
             self.hass, self.entry.entry_id
         )
+        await self._adopt_legacy_numbers(data)
+        if not self._maintenance_running:
+            await self._restore_unused_numbers()
         await self._adaptation.refresh_forecast(settings, self.weather_entity)
         dt_min = self._cycle_minutes()
         hvac_mode, base_band = self._desired()
@@ -1566,7 +1574,7 @@ class SmartClimateCoordinator(DataUpdateCoordinator[SmartClimateData]):
         ``False`` into a translated ``ServiceValidationError``.
         """
         valves = [
-            number
+            (trv_id, number)
             for trv_id in (trv_ids or self.trv_ids)
             if (
                 number := find_related_number(
@@ -1579,31 +1587,29 @@ class SmartClimateCoordinator(DataUpdateCoordinator[SmartClimateData]):
         if self._maintenance_running:
             return True
         self._maintenance_running = True
-        # MPC sets the valve again on the next cycle. No other mode does.
-        restore = (
-            {}
-            if self.current_settings().calibration_mode == CALIBRATION_MPC
-            else {number: float_state(self.hass, number) for number in valves}
-        )
+        taken: list[str] = []
         try:
+            for trv_id, number in valves:
+                if await self._numbers.async_take_over(trv_id, number):
+                    taken.append(number)
+            if not taken:
+                # Stay due: an unreadable valve is usually a TRV that is offline.
+                return True
             for opening in (100.0, 0.0):
                 await asyncio.gather(
-                    *(self._write_number(number, opening) for number in valves),
+                    *(self._write_number(number, opening) for number in taken),
                     return_exceptions=True,
                 )
                 await asyncio.sleep(dwell)
             self._last_maintenance = time.time()
             await self._stores.save_state_now()
         finally:
-            await asyncio.gather(
-                *(
-                    self._write_number(number, 100.0 if opening is None else opening)
-                    for number, opening in restore.items()
-                ),
-                return_exceptions=True,
-            )
+            if taken:
+                # In MPC mode this keeps the valves; the next cycle sets them.
+                await self._restore_unused_numbers()
             self._maintenance_running = False
-            await self.async_request_refresh()
+            if taken:
+                await self.async_request_refresh()
         return True
 
     @callback

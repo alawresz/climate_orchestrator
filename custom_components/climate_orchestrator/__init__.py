@@ -8,6 +8,7 @@ select entities, and the diagnostic sensors.
 
 from __future__ import annotations
 
+import logging
 from typing import TYPE_CHECKING
 
 from homeassistant.helpers import entity_registry as er
@@ -21,11 +22,14 @@ from .const import (
     PRESET_BOOST,
 )
 from .coordinator import SmartClimateConfigEntry, SmartClimateCoordinator
+from .devices.original_numbers import OriginalNumbers
 from .persistence import async_remove_stores
 from .settings import enabled_presets, preset_number_key
 
 if TYPE_CHECKING:
     from homeassistant.core import HomeAssistant
+
+_LOGGER = logging.getLogger(__name__)
 
 # unique_id suffixes of entities retired by later versions; their registry
 # entries are pruned at setup so upgrades don't leave orphans behind.
@@ -99,7 +103,15 @@ def _async_remove_retired_entities(
 async def async_remove_entry(
     hass: HomeAssistant, entry: SmartClimateConfigEntry
 ) -> None:
-    """Clean up the entry's persisted learned state (.storage files)."""
+    """Give the TRVs their own number values back and delete the stores."""
+    numbers = OriginalNumbers(hass, entry.entry_id)
+    await numbers.async_load()
+    if remaining := await numbers.async_restore():
+        _LOGGER.warning(
+            "climate_orchestrator: could not restore %s; check these numbers by hand",
+            ", ".join(remaining),
+        )
+    await numbers.async_remove()
     await async_remove_stores(hass, entry.entry_id)
 
 

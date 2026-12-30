@@ -125,6 +125,7 @@ climate_orchestrator/
 │       │   ├── model.py           # DeviceCommand / Mode / AdapterCapabilities (pure)
 │       │   ├── command.py         # decision → device command (pure)
 │       │   ├── reconcile.py       # step-diff command minimisation (pure)
+│       │   ├── original_numbers.py # OriginalNumbers: save + write back the user's TRV numbers
 │       │   └── trv.py             # TRV number discovery + local-offset helpers
 │       ├── climate.py             # the single whole-home ClimateEntity
 │       ├── sensor.py / binary_sensor.py / switch.py / number.py / select.py

@@ -36,3 +36,14 @@ def float_state(hass: HomeAssistant, entity_id: str | None) -> float | None:
     if state is None or state.state in (STATE_UNAVAILABLE, STATE_UNKNOWN):
         return None
     return as_float(state.state)
+
+
+def finite_floats(value: object) -> dict[str, float]:
+    """Keep the usable numbers of a persisted mapping, which may be corrupt."""
+    if not isinstance(value, dict):
+        return {}
+    return {
+        k: float(v)
+        for k, v in value.items()
+        if isinstance(v, int | float) and math.isfinite(v)
+    }

@@ -89,6 +89,18 @@ async def _add_closing_number(hass: HomeAssistant, value: str) -> None:
     hass.states.async_set(CLOSING_NUMBER, value)
 
 
+def _emulate_numbers(hass: HomeAssistant) -> list[tuple[str, float]]:
+    """Let number writes change the state, as a real TRV does."""
+    written: list[tuple[str, float]] = []
+
+    async def _set_value(call: ServiceCall) -> None:
+        written.append((call.data[ATTR_ENTITY_ID], call.data["value"]))
+        hass.states.async_set(call.data[ATTR_ENTITY_ID], str(call.data["value"]))
+
+    hass.services.async_register("number", "set_value", _set_value)
+    return written
+
+
 @pytest.mark.parametrize(("room", "opening"), [("17.0", 100.0), ("25.0", 0.0)])
 async def test_mpc_sets_both_valve_limits(
     hass: HomeAssistant,
@@ -133,21 +145,21 @@ async def test_mpc_writes_whole_percents(
 
 
 @pytest.mark.parametrize("mode", ["mpc", "target"])
-async def test_leaving_offset_mode_clears_the_calibration(
+async def test_leaving_offset_mode_restores_the_calibration(
     hass: HomeAssistant,
     config_entry: MockConfigEntry,
     living_area: str,
     entity_id_for: Callable[[str, str], str],
     mode: str,
 ) -> None:
-    """A stale +8.5 makes a cold TRV read 29.5, so it never opens."""
+    """A stale +8.5 makes a cold TRV read 29.5; the user's -2 must come back."""
     await _setup_offset_heating(hass, config_entry, living_area)
-    written = _emulate_calibrated_trv(hass, raw=22.0)
+    written = _emulate_calibrated_trv(hass, raw=22.0, offset=-2.0)
     await set_desired_preset(hass, entity_id_for("climate", config_entry.entry_id))
     await refresh(hass, config_entry)
     await select_calibration_mode(hass, config_entry.entry_id, mode)
     await refresh(hass, config_entry)
-    assert written == [-5.0, 0.0]
+    assert written == [-5.0, -2.0]
 
 
 async def test_mpc_aims_at_the_offset_band(
@@ -396,37 +408,31 @@ async def test_offset_mode_rate_limits_and_waits_for_a_fresh_reading(
 
 
 @pytest.mark.parametrize("mode", ["offset", "target"])
-async def test_leaving_mpc_reopens_the_valve_when_heating(
+async def test_leaving_mpc_restores_both_valve_limits(
     hass: HomeAssistant,
     config_entry: MockConfigEntry,
     living_area: str,
     entity_id_for: Callable[[str, str], str],
     mode: str,
 ) -> None:
-    """MPC's last valve opening must not cap the TRV in the other modes."""
+    """The user's own limits come back, once, whether the room heats or not."""
     coordinator = await setup_trv_with_number(
-        hass, config_entry, living_area, trv_attrs=_TRV_ATTRS
+        hass, config_entry, living_area, number_value="60", trv_attrs=_TRV_ATTRS
     )
-    await _add_closing_number(hass, "0")
-    set_value = async_mock_service(hass, "number", "set_value")
+    await _add_closing_number(hass, "90")
+    written = _emulate_numbers(hass)
     hass.states.async_set(AREA_TEMP_SENSOR, "25.0")
     cid = config_entry.entry_id
     await select_calibration_mode(hass, cid, "mpc")
     await set_desired_preset(hass, entity_id_for("climate", cid))
     await refresh(hass, config_entry)
-    set_value.clear()
+    assert written == [(VALVE_NUMBER, 0.0), (CLOSING_NUMBER, 100.0)]
+    written.clear()
 
-    # Still idle after the switch: leave the valve shut.
     await select_calibration_mode(hass, cid, mode)
     await refresh(hass, config_entry)
-    assert not set_value
-
-    hass.states.async_set(AREA_TEMP_SENSOR, "17.0")
     await refresh(hass, config_entry)
-    assert [(c.data[ATTR_ENTITY_ID], c.data["value"]) for c in set_value] == [
-        (VALVE_NUMBER, 100.0),
-        (CLOSING_NUMBER, 100.0),
-    ]
+    assert written == [(VALVE_NUMBER, 60.0), (CLOSING_NUMBER, 90.0)]
     assert coordinator.valve_position(TRV_ENTITY) is None
 
 

@@ -306,14 +306,25 @@ class RuntimeSettings:
 
 
 @callback
-def _calibration_mode(hass: HomeAssistant, entry_id: str) -> str:
+def _selected_calibration_mode(hass: HomeAssistant, entry_id: str) -> str | None:
     entity_id = er.async_get(hass).async_get_entity_id(
         "select", DOMAIN, f"{entry_id}_{_CALIBRATION_MODE_KEY}"
     )
     state = hass.states.get(entity_id) if entity_id else None
     if state is None or state.state not in CALIBRATION_MODES:
-        return DEFAULT_CALIBRATION_MODE
+        return None
     return state.state
+
+
+@callback
+def calibration_mode_known(hass: HomeAssistant, entry_id: str) -> bool:
+    """Whether the mode is the user's choice, not the fallback during startup."""
+    return _selected_calibration_mode(hass, entry_id) is not None
+
+
+@callback
+def _calibration_mode(hass: HomeAssistant, entry_id: str) -> str:
+    return _selected_calibration_mode(hass, entry_id) or DEFAULT_CALIBRATION_MODE
 
 
 @callback

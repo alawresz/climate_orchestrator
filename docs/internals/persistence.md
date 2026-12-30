@@ -36,6 +36,27 @@ takeover](../guides/how-it-controls.md#manual-override-takeover) deliberately
 does not survive a restart — its deadline lives on the monotonic clock, and
 after a restart reasserting the configured band is the safer default.
 
+## The user's TRV numbers
+
+`devices/original_numbers.py: OriginalNumbers` has its own store
+(`climate_orchestrator.<entry>.trv_numbers`). It saves the value of a TRV number
+before the first write, and that save is immediate. The learned-state stores do not
+fit: their saves are delayed, and they discard data that they do not recognise. A
+value that is lost here cannot be learned again.
+
+- Each control cycle writes back every saved number that the current calibration
+  mode does not control. This one rule covers a mode change, a TRV that was removed
+  from the options, and a restart during valve maintenance.
+- The rule does not run until the calibration-mode select is restored. Before that,
+  the mode reads as `target`, and each restart would move every MPC valve.
+- Home Assistant drops a write to an unavailable entity without an error. Such a
+  number stays saved until it is available again.
+- `async_remove_entry` writes back all values, and logs a warning with the names of
+  the numbers that it could not write.
+- If learned state exists but this store does not, an older release may have written
+  to the TRV already. The valve limits then become 100 and the calibration 0,
+  because a closed MPC valve must not count as the user's value.
+
 ## Schema versioning
 
 The store subclass `_LearnedStateStore` (`persistence.py`) carries explicit
