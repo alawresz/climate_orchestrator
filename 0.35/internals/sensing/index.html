@@ -960,6 +960,17 @@
   
 </li>
       
+        <li class="md-nav__item">
+  <a href="#readings-with-the-decimals-cut-off" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Readings with the decimals cut off
+      
+    </span>
+  </a>
+  
+</li>
+      
     </ul>
   
 </nav>
@@ -1685,6 +1696,17 @@
   
 </li>
       
+        <li class="md-nav__item">
+  <a href="#readings-with-the-decimals-cut-off" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Readings with the decimals cut off
+      
+    </span>
+  </a>
+  
+</li>
+      
     </ul>
   
 </nav>
@@ -1777,6 +1799,18 @@ silently driving control on a stale value. The set surfaces in diagnostics and
 raises the <code>stale_sensor</code> repair. Measuring from <code>last_reported</code> (not
 <code>last_changed</code>) means a legitimately stable temperature isn't mistaken for
 stale.</p>
+<h2 id="readings-with-the-decimals-cut-off">Readings with the decimals cut off<a class="headerlink" href="#readings-with-the-decimals-cut-off" title="Permanent link">&para;</a></h2>
+<p>The Aqara FP300 repeats its reading each hour without the decimals (20.97 as
+20), sometimes just before the full value. Taken literally, that starts heating
+in a warm room. For this model only (the <code>cuts_off_decimals</code> field of its
+<a href="../../project/adding-hardware/">device profile</a>), <code>build_snapshot</code> reads a whole
+number as a range (20 is 20.00 to 20.99) and uses the value in it that is
+nearest to the last decimal reading. A step of more than one whole number from that reading is accepted as
+it is. The last decimal readings are <a href="../persistence/">persisted</a>, because the
+cut-off value is often the first one after a restart.</p>
+<p>Readings from all other sensors are used as they are. A sensor with steps of 0.5
+really is at 20.0 after 20.5. The model comes from the device registry, so a
+template or group helper on top of an FP300 does not get the correction.</p>
 <p>Availability degradation more broadly — offline devices, the home average over
 available sensors only, the <code>initializing</code>/<code>ok</code>/<code>degraded</code> status — is covered
 in <a href="../device-control/#availability-and-graceful-degradation">Device control</a>.</p>
@@ -1802,7 +1836,7 @@ comfort index that consume these readings.</p>
     <span class="md-icon" title="Last update">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M21 13.1c-.1 0-.3.1-.4.2l-1 1 2.1 2.1 1-1c.2-.2.2-.6 0-.8l-1.3-1.3c-.1-.1-.2-.2-.4-.2m-1.9 1.8-6.1 6V23h2.1l6.1-6.1zM12.5 7v5.2l4 2.4-1 1L11 13V7zM11 21.9c-5.1-.5-9-4.8-9-9.9C2 6.5 6.5 2 12 2c5.3 0 9.6 4.1 10 9.3-.3-.1-.6-.2-1-.2s-.7.1-1 .2C19.6 7.2 16.2 4 12 4c-4.4 0-8 3.6-8 8 0 4.1 3.1 7.5 7.1 7.9l-.1.2z"/></svg>
     </span>
-    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-date" title="June 28, 2026 21:12:34 UTC">June 28, 2026</span>
+    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-date" title="December 30, 2026 12:34:38 UTC">December 30, 2026</span>
   </span>
 
     
