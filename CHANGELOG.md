@@ -2,6 +2,14 @@
 
 <!-- version list -->
 
+## v0.35.1 (2026-12-30)
+
+### Bug Fixes
+
+- Correct cut-off sensor readings only for the Aqara FP300
+  ([`e28de2e`](https://github.com/alawresz/climate_orchestrator/commit/e28de2e571b6bc747d3461ddf2616ab4a9715a7f))
+
+
 ## v0.35.0 (2026-12-30)
 
 ### Features
