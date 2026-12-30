@@ -98,7 +98,6 @@ class SmartClimateClimateEntity(SmartClimateBaseEntity, RestoreEntity, ClimateEn
 
     _attr_name = None  # use the hub device name
     _attr_icon = "mdi:thermostat"  # mdi:home-thermostat is not a real MDI name
-    _attr_temperature_unit = UnitOfTemperature.CELSIUS
     _attr_target_temperature_step = TARGET_TEMP_STEP
     _attr_min_temp = MIN_TEMP
     _attr_max_temp = MAX_TEMP
@@ -328,7 +327,12 @@ class SmartClimateClimateEntity(SmartClimateBaseEntity, RestoreEntity, ClimateEn
         )
 
     @property
-    def target_temperature(self) -> float | None:
+    def native_temperature_unit(self) -> str:
+        """All band and sensor math is in Celsius."""
+        return UnitOfTemperature.CELSIUS
+
+    @property
+    def native_target_temperature(self) -> float | None:
         """The single setpoint for a heat-only / cool-only setup (else ``None``).
 
         Heat-only shows the heat edge; cool-only shows the cool edge (relaxed by
@@ -340,12 +344,12 @@ class SmartClimateClimateEntity(SmartClimateBaseEntity, RestoreEntity, ClimateEn
         return cool if self._can_cool else heat
 
     @property
-    def target_temperature_low(self) -> float | None:
+    def native_target_temperature_low(self) -> float | None:
         """The heating edge (low handle); only on a dual heat/cool setup."""
         return self._display_band_edges()[0] if self._dual else None
 
     @property
-    def target_temperature_high(self) -> float | None:
+    def native_target_temperature_high(self) -> float | None:
         """The cooling edge (high handle); only on a dual heat/cool setup."""
         return self._display_band_edges()[1] if self._dual else None
 
@@ -421,7 +425,7 @@ class SmartClimateClimateEntity(SmartClimateBaseEntity, RestoreEntity, ClimateEn
         return bool(data.available_devices) or data.home_avg_temperature is not None
 
     @property
-    def current_temperature(self) -> float | None:
+    def native_current_temperature(self) -> float | None:
         """Report the home-wide temperature.
 
         The feels-like value when comfort targeting is on, so the card matches
@@ -584,7 +588,7 @@ class SmartClimateClimateEntity(SmartClimateBaseEntity, RestoreEntity, ClimateEn
         if self._on_mode is HVACMode.HEAT:
             return "heat"
         heat, cool = self._band_for(self._attr_preset_mode or DEFAULT_PRESET)
-        temp = self.current_temperature
+        temp = self.native_current_temperature
         if temp is not None and temp > (heat + cool) / 2.0:
             return "cool"
         return "heat"
@@ -669,3 +673,20 @@ class SmartClimateClimateEntity(SmartClimateBaseEntity, RestoreEntity, ClimateEn
     async def async_turn_off(self) -> None:
         """Turn the climate entity off."""
         await self.async_set_hvac_mode(HVACMode.OFF)
+
+
+# HA before 2026.12 reads the unprefixed names. Newer HA deprecates them and stops
+# reading them in 2027.11, so they must not exist there.
+if not hasattr(ClimateEntity, "native_target_temperature"):
+    for _name in (
+        "temperature_unit",
+        "current_temperature",
+        "target_temperature",
+        "target_temperature_low",
+        "target_temperature_high",
+    ):
+        setattr(
+            SmartClimateClimateEntity,
+            _name,
+            getattr(SmartClimateClimateEntity, f"native_{_name}"),
+        )
