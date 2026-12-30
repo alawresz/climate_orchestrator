@@ -2,6 +2,23 @@
 
 <!-- version list -->
 
+## v0.34.1 (2026-12-30)
+
+### Bug Fixes
+
+- Use the native temperature names of Home Assistant 2026.12
+  ([`fea2a95`](https://github.com/alawresz/climate_orchestrator/commit/fea2a95c7d79d8eb109a8cfe05babfdd6ea1e0b8))
+
+### Chores
+
+- Bump the python-tooling group across 1 directory with 9 updates
+  ([#89](https://github.com/alawresz/climate_orchestrator/pull/89),
+  [`59eb3c7`](https://github.com/alawresz/climate_orchestrator/commit/59eb3c706ecb118933ea7564436e85c443cc5e7b))
+
+- Let check-yaml accept the python tag in mkdocs.yml
+  ([`4755842`](https://github.com/alawresz/climate_orchestrator/commit/475584242a15bc4a816e4701e285d73215a5e989))
+
+
 ## v0.34.0 (2026-12-30)
 
 ### Continuous Integration
