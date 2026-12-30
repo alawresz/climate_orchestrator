@@ -1023,6 +1023,17 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#the-users-trv-numbers" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        The user's TRV numbers
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#schema-versioning" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -1630,6 +1641,17 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#the-users-trv-numbers" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        The user's TRV numbers
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#schema-versioning" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -1731,6 +1753,26 @@ in minutes, and a <a href="../../guides/how-it-controls/#manual-override-takeove
 takeover</a> deliberately
 does not survive a restart — its deadline lives on the monotonic clock, and
 after a restart reasserting the configured band is the safer default.</p>
+<h2 id="the-users-trv-numbers">The user's TRV numbers<a class="headerlink" href="#the-users-trv-numbers" title="Permanent link">&para;</a></h2>
+<p><code>devices/original_numbers.py: OriginalNumbers</code> has its own store
+(<code>climate_orchestrator.&lt;entry&gt;.trv_numbers</code>). It saves the value of a TRV number
+before the first write, and that save is immediate. The learned-state stores do not
+fit: their saves are delayed, and they discard data that they do not recognise. A
+value that is lost here cannot be learned again.</p>
+<ul>
+<li>Each control cycle writes back every saved number that the current calibration
+  mode does not control. This one rule covers a mode change, a TRV that was removed
+  from the options, and a restart during valve maintenance.</li>
+<li>The rule does not run until the calibration-mode select is restored. Before that,
+  the mode reads as <code>target</code>, and each restart would move every MPC valve.</li>
+<li>Home Assistant drops a write to an unavailable entity without an error. Such a
+  number stays saved until it is available again.</li>
+<li><code>async_remove_entry</code> writes back all values, and logs a warning with the names of
+  the numbers that it could not write.</li>
+<li>If learned state exists but this store does not, an older release may have written
+  to the TRV already. The valve limits then become 100 and the calibration 0,
+  because a closed MPC valve must not count as the user's value.</li>
+</ul>
 <h2 id="schema-versioning">Schema versioning<a class="headerlink" href="#schema-versioning" title="Permanent link">&para;</a></h2>
 <p>The store subclass <code>_LearnedStateStore</code> (<code>persistence.py</code>) carries explicit
 schema-migration semantics. Everything persisted is re-learnable in hours, so
@@ -1792,7 +1834,7 @@ per-controller checks), and runtime state is bounded:</p>
     <span class="md-icon" title="Last update">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M21 13.1c-.1 0-.3.1-.4.2l-1 1 2.1 2.1 1-1c.2-.2.2-.6 0-.8l-1.3-1.3c-.1-.1-.2-.2-.4-.2m-1.9 1.8-6.1 6V23h2.1l6.1-6.1zM12.5 7v5.2l4 2.4-1 1L11 13V7zM11 21.9c-5.1-.5-9-4.8-9-9.9C2 6.5 6.5 2 12 2c5.3 0 9.6 4.1 10 9.3-.3-.1-.6-.2-1-.2s-.7.1-1 .2C19.6 7.2 16.2 4 12 4c-4.4 0-8 3.6-8 8 0 4.1 3.1 7.5 7.1 7.9l-.1.2z"/></svg>
     </span>
-    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-date" title="December 30, 2026 12:34:38 UTC">December 30, 2026</span>
+    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-date" title="December 30, 2026 13:08:30 UTC">December 30, 2026</span>
   </span>
 
     

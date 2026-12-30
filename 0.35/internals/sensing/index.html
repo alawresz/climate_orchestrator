@@ -911,6 +911,17 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#units" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Units
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#home-wide-average" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -1647,6 +1658,17 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#units" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Units
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#home-wide-average" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -1753,6 +1775,42 @@ rather than scanning entities by <code>device_class</code>:</p>
 <li>Sensors are re-resolved on area-registry updates, so changing an area's
    sensor in the UI takes effect without reconfiguring the integration.</li>
 </ol>
+<h2 id="units">Units<a class="headerlink" href="#units" title="Permanent link">&para;</a></h2>
+<p>All control code runs in Celsius. Values are converted where they enter or leave
+(<code>util.py: to_celsius</code> / <code>from_celsius</code>), so a Fahrenheit system works the same way:</p>
+<table>
+<thead>
+<tr>
+<th>Value</th>
+<th>Unit</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Room, home and outdoor sensors</td>
+<td>the sensor's <code>unit_of_measurement</code></td>
+</tr>
+<tr>
+<td>Climate attributes and <code>set_temperature</code></td>
+<td>the unit of the Home Assistant system</td>
+</tr>
+<tr>
+<td>Forecast</td>
+<td>the weather entity's <code>temperature_unit</code></td>
+</tr>
+<tr>
+<td>TRV calibration number</td>
+<td>its <code>unit_of_measurement</code>, as a difference</td>
+</tr>
+<tr>
+<td>Integration settings, <code>base_*</code> values</td>
+<td>Celsius, also on a Fahrenheit system</td>
+</tr>
+</tbody>
+</table>
+<p>On a Fahrenheit system, Home Assistant shows setpoints as whole degrees. A readback
+within 0.3 K of the command therefore counts as reached. Without this, the same
+setpoint would be written again on every cycle.</p>
 <h2 id="home-wide-average">Home-wide average<a class="headerlink" href="#home-wide-average" title="Permanent link">&para;</a></h2>
 <p>The <strong>home average</strong> = mean across all temperature (and, separately, humidity)
 sensors actually in use by the integration (i.e. the union of all matched area
@@ -1836,7 +1894,7 @@ comfort index that consume these readings.</p>
     <span class="md-icon" title="Last update">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M21 13.1c-.1 0-.3.1-.4.2l-1 1 2.1 2.1 1-1c.2-.2.2-.6 0-.8l-1.3-1.3c-.1-.1-.2-.2-.4-.2m-1.9 1.8-6.1 6V23h2.1l6.1-6.1zM12.5 7v5.2l4 2.4-1 1L11 13V7zM11 21.9c-5.1-.5-9-4.8-9-9.9C2 6.5 6.5 2 12 2c5.3 0 9.6 4.1 10 9.3-.3-.1-.6-.2-1-.2s-.7.1-1 .2C19.6 7.2 16.2 4 12 4c-4.4 0-8 3.6-8 8 0 4.1 3.1 7.5 7.1 7.9l-.1.2z"/></svg>
     </span>
-    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-date" title="December 30, 2026 12:34:38 UTC">December 30, 2026</span>
+    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-date" title="December 30, 2026 13:16:12 UTC">December 30, 2026</span>
   </span>
 
     

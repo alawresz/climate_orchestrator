@@ -1706,10 +1706,18 @@ discovery hints are configurable in the options dialog for other brands),
 devices. Validate on your hardware before trusting it on the radiators —
 <code>target</code> is the safe baseline.</p>
 </div>
-<p>When you change from <code>mpc</code> to a different mode, Climate Orchestrator sets the valve
-opening back to 100% the next time the room needs heat. The TRV then controls its
-own valve again. When you change from <code>offset</code> to a different mode, it sets the
-calibration back to 0.</p>
+<p>Climate Orchestrator saves each TRV number before it writes to it the first time. It
+writes the saved value back when you change to a mode that does not use that number,
+after valve maintenance, when you remove the TRV from the options, and when you
+remove the integration. If a number cannot be read, Climate Orchestrator does not
+write to it.</p>
+<div class="admonition note">
+<p class="admonition-title">Upgrade from 0.35.1 or earlier</p>
+<p>These releases did not save your values. If the TRV is in <code>mpc</code> or <code>offset</code> mode
+at the upgrade, Climate Orchestrator writes back valve limits of 100% and a
+calibration of 0 instead. If you had other values, set them again after you
+change the mode.</p>
+</div>
 <p>In <code>mpc</code> mode, a TRV with a <code>valve_closing_degree</code> number (SONOFF TRVZB) gets both
 limits: opening <code>X</code> and closing <code>100 − X</code>. Do not set these two numbers by hand in
 this mode.</p>
@@ -1772,7 +1780,7 @@ exercise it:</p>
     <span class="md-icon" title="Last update">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M21 13.1c-.1 0-.3.1-.4.2l-1 1 2.1 2.1 1-1c.2-.2.2-.6 0-.8l-1.3-1.3c-.1-.1-.2-.2-.4-.2m-1.9 1.8-6.1 6V23h2.1l6.1-6.1zM12.5 7v5.2l4 2.4-1 1L11 13V7zM11 21.9c-5.1-.5-9-4.8-9-9.9C2 6.5 6.5 2 12 2c5.3 0 9.6 4.1 10 9.3-.3-.1-.6-.2-1-.2s-.7.1-1 .2C19.6 7.2 16.2 4 12 4c-4.4 0-8 3.6-8 8 0 4.1 3.1 7.5 7.1 7.9l-.1.2z"/></svg>
     </span>
-    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-date" title="December 30, 2026 06:35:51 UTC">December 30, 2026</span>
+    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-date" title="December 30, 2026 13:08:30 UTC">December 30, 2026</span>
   </span>
 
     
