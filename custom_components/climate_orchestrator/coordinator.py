@@ -1170,6 +1170,7 @@ class SmartClimateCoordinator(DataUpdateCoordinator[SmartClimateData]):
         impossible to desynchronize when calibration adds extra writes.
         """
         runtime = self._runtime(entity_id)
+        offset = area_band_offset(self.hass, self.entry.entry_id, reading.area_id)
         decision = decide(
             DeviceInput(
                 key=entity_id,
@@ -1180,9 +1181,7 @@ class SmartClimateCoordinator(DataUpdateCoordinator[SmartClimateData]):
                 window_open=window_open,
                 other_window_open=other_window_open,
                 previous=runtime.demand,
-                offset=area_band_offset(
-                    self.hass, self.entry.entry_id, reading.area_id
-                ),
+                offset=offset,
             ),
             global_input,
         )
@@ -1204,6 +1203,13 @@ class SmartClimateCoordinator(DataUpdateCoordinator[SmartClimateData]):
                 ),
                 [],
             )
+        # Same two cases where the engine ignores the offset: it judges the home
+        # average unshifted, and a cold offset must not weaken frost heating.
+        if (
+            reading.area_temperature is not None
+            and decision.reason != "frost_protection"
+        ):
+            ctx = replace(ctx, band=ctx.band.shifted(offset))
         adapter = ClimateAdapter(self.hass, entity_id)
         device_state = adapter.read()
         command = build_command(

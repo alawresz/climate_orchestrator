@@ -113,6 +113,10 @@ class Band:
         """The neutral midpoint (used only as a safety cap for the targets)."""
         return (self.heat_edge + self.cool_edge) / 2
 
+    def shifted(self, offset: float) -> Band:
+        """Move both edges by ``offset`` (positive runs the room warmer)."""
+        return Band(self.heat_edge + offset, self.cool_edge + offset)
+
     def heat_target(self, tolerance: float) -> float:
         """Heating control target: just above the heat edge (trigger + tolerance).
 
