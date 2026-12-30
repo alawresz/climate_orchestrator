@@ -2,6 +2,214 @@
 
 <!-- version list -->
 
+## v0.33.3 (2026-12-30)
+
+### Bug Fixes
+
+- Apply the area band offset to the device setpoint
+  ([`097a245`](https://github.com/alawresz/climate_orchestrator/commit/097a2456e682c14ab7e10dda19807f82f267444d))
+
+- Do not take a late TRV report for a manual override
+  ([`f4ab644`](https://github.com/alawresz/climate_orchestrator/commit/f4ab644ca5fc358afdd00e228e0de07aacb86f8f))
+
+- Ignore sensor readings with the decimals cut off
+  ([`27988c1`](https://github.com/alawresz/climate_orchestrator/commit/27988c17c039efaa3be91730c917637a51f9f2b2))
+
+- Stop constant valve writes and make the MPC valve close
+  ([`323542c`](https://github.com/alawresz/climate_orchestrator/commit/323542c910e9cf1860d0577280f5a1491eb53f49))
+
+### Chores
+
+- Bump actions/deploy-pages from 5.0.0 to 5.0.1 in the github-actions group
+  ([#64](https://github.com/alawresz/climate_orchestrator/pull/64),
+  [`9012eba`](https://github.com/alawresz/climate_orchestrator/commit/9012eba4f38e1f70e7c755dc190030907b2743fc))
+
+- Bump anyio from 4.14.1 to 4.14.2 ([#68](https://github.com/alawresz/climate_orchestrator/pull/68),
+  [`cff4918`](https://github.com/alawresz/climate_orchestrator/commit/cff491844d4d17a794d791cf3bbc4f882527126a))
+
+- Bump astral-sh/setup-uv from 10.3.2 to 10.3.3 in the github-actions group
+  ([#93](https://github.com/alawresz/climate_orchestrator/pull/93),
+  [`a73ce93`](https://github.com/alawresz/climate_orchestrator/commit/a73ce93949ff6d46d92c01da6037d373c9dfc07b))
+
+- Bump astral-sh/setup-uv from 10.4.0 to 10.4.2 in the github-actions group
+  ([#100](https://github.com/alawresz/climate_orchestrator/pull/100),
+  [`faf570d`](https://github.com/alawresz/climate_orchestrator/commit/faf570d8eae4f20873bfd32a280f679ef61a0630))
+
+- Bump astral-sh/setup-uv from 8.3.2 to 10.0.1
+  ([#55](https://github.com/alawresz/climate_orchestrator/pull/55),
+  [`a27dfa9`](https://github.com/alawresz/climate_orchestrator/commit/a27dfa9df436366568ff2d419958e5aea6697d96))
+
+- Bump certifi from 2026.6.17 to 2026.10.19
+  ([#84](https://github.com/alawresz/climate_orchestrator/pull/84),
+  [`d596a72`](https://github.com/alawresz/climate_orchestrator/commit/d596a72436d6e6ec9da5c832ec639da8baadb124))
+
+- Bump gitpython from 3.1.60 to 3.1.62
+  ([#75](https://github.com/alawresz/climate_orchestrator/pull/75),
+  [`feb4b66`](https://github.com/alawresz/climate_orchestrator/commit/feb4b66dd45b582577ba0953c0333db470797256))
+
+- Bump gitpython from 3.1.62 to 3.2.1
+  ([#87](https://github.com/alawresz/climate_orchestrator/pull/87),
+  [`5c6bf44`](https://github.com/alawresz/climate_orchestrator/commit/5c6bf444b6c72e751e9474a6def5ef68cee02ee1))
+
+- Bump https://github.com/astral-sh/ruff-pre-commit from v0.16.10 to 0.17.0
+  ([#80](https://github.com/alawresz/climate_orchestrator/pull/80),
+  [`d930695`](https://github.com/alawresz/climate_orchestrator/commit/d9306954c6437572ac3a402d0cf0f8df3a9db0d8))
+
+- Bump https://github.com/astral-sh/ruff-pre-commit from v0.16.2 to 0.16.3
+  ([#52](https://github.com/alawresz/climate_orchestrator/pull/52),
+  [`5671de9`](https://github.com/alawresz/climate_orchestrator/commit/5671de9982a19e5dce9bab7fd225731ef3bac590))
+
+- Bump https://github.com/astral-sh/ruff-pre-commit from v0.16.3 to 0.16.4
+  ([#56](https://github.com/alawresz/climate_orchestrator/pull/56),
+  [`a0dd388`](https://github.com/alawresz/climate_orchestrator/commit/a0dd38871c954eaf2ec89007af845b9bb84f3323))
+
+- Bump https://github.com/astral-sh/ruff-pre-commit from v0.16.4 to 0.16.5
+  ([#60](https://github.com/alawresz/climate_orchestrator/pull/60),
+  [`604bcfd`](https://github.com/alawresz/climate_orchestrator/commit/604bcfdb05a4c18cff5fc083f8d346b19229d66d))
+
+- Bump https://github.com/astral-sh/ruff-pre-commit from v0.16.5 to 0.16.6
+  ([#63](https://github.com/alawresz/climate_orchestrator/pull/63),
+  [`9deee01`](https://github.com/alawresz/climate_orchestrator/commit/9deee0160f654898b05a796a632a040f9c9e19bd))
+
+- Bump https://github.com/astral-sh/ruff-pre-commit from v0.16.6 to 0.16.7
+  ([#65](https://github.com/alawresz/climate_orchestrator/pull/65),
+  [`7e93164`](https://github.com/alawresz/climate_orchestrator/commit/7e93164ec18f7c94ac43ef69fe5b920c223008d6))
+
+- Bump https://github.com/astral-sh/ruff-pre-commit from v0.16.7 to 0.16.8
+  ([#69](https://github.com/alawresz/climate_orchestrator/pull/69),
+  [`6a1b453`](https://github.com/alawresz/climate_orchestrator/commit/6a1b453c915f83b4d88d8dfebef2ed8357a98ffa))
+
+- Bump https://github.com/astral-sh/ruff-pre-commit from v0.16.8 to 0.16.9
+  ([#72](https://github.com/alawresz/climate_orchestrator/pull/72),
+  [`439da55`](https://github.com/alawresz/climate_orchestrator/commit/439da55bf55a588ba32838e2997c8916dfa06474))
+
+- Bump https://github.com/astral-sh/ruff-pre-commit from v0.16.9 to 0.16.10
+  ([#76](https://github.com/alawresz/climate_orchestrator/pull/76),
+  [`6461b68`](https://github.com/alawresz/climate_orchestrator/commit/6461b6820671dfee2a92870ce627d211ad4a12a9))
+
+- Bump https://github.com/astral-sh/ruff-pre-commit from v0.17.0 to 0.17.1
+  ([#85](https://github.com/alawresz/climate_orchestrator/pull/85),
+  [`dbb9082`](https://github.com/alawresz/climate_orchestrator/commit/dbb9082e074b27d9a152fd6da5d8f4c26cdaacd9))
+
+- Bump https://github.com/astral-sh/ruff-pre-commit from v0.17.1 to 0.17.2
+  ([#88](https://github.com/alawresz/climate_orchestrator/pull/88),
+  [`cf53a82`](https://github.com/alawresz/climate_orchestrator/commit/cf53a826b001f6fb8e968eeea7ca383f8a9a1ecd))
+
+- Bump https://github.com/astral-sh/ruff-pre-commit from v0.17.2 to 0.17.3
+  ([#92](https://github.com/alawresz/climate_orchestrator/pull/92),
+  [`6add215`](https://github.com/alawresz/climate_orchestrator/commit/6add215624679a4961421e2e4a370346572e969a))
+
+- Bump https://github.com/astral-sh/ruff-pre-commit from v0.17.3 to 0.17.4
+  ([#94](https://github.com/alawresz/climate_orchestrator/pull/94),
+  [`16de71e`](https://github.com/alawresz/climate_orchestrator/commit/16de71e1cada300b7388ea600cf4327047b36ef4))
+
+- Bump https://github.com/astral-sh/ruff-pre-commit from v0.17.4 to 0.17.5
+  ([#96](https://github.com/alawresz/climate_orchestrator/pull/96),
+  [`9802633`](https://github.com/alawresz/climate_orchestrator/commit/980263325ed05a59c8b2ba49a5e74b24604551bc))
+
+- Bump https://github.com/astral-sh/ruff-pre-commit from v0.17.5 to 0.17.6
+  ([#97](https://github.com/alawresz/climate_orchestrator/pull/97),
+  [`ac47d8f`](https://github.com/alawresz/climate_orchestrator/commit/ac47d8fdec00df77a7a48bed6db9b8e3391eb60e))
+
+- Bump https://github.com/astral-sh/ruff-pre-commit from v0.17.6 to 0.17.7
+  ([#101](https://github.com/alawresz/climate_orchestrator/pull/101),
+  [`0bb00cf`](https://github.com/alawresz/climate_orchestrator/commit/0bb00cff9e13e602402b034ebb75f389a79ed108))
+
+- Bump https://github.com/astral-sh/ruff-pre-commit from v0.17.7 to 0.17.8
+  ([#104](https://github.com/alawresz/climate_orchestrator/pull/104),
+  [`b7fdb40`](https://github.com/alawresz/climate_orchestrator/commit/b7fdb4011b60d86e9c5cd67927a6b0e9f3858b35))
+
+- Bump https://github.com/pre-commit/mirrors-mypy from v2.2.0 to 2.3.1
+  ([#51](https://github.com/alawresz/climate_orchestrator/pull/51),
+  [`ee4f889`](https://github.com/alawresz/climate_orchestrator/commit/ee4f889b37cfa5c0686fbc270a8fa7799bd5d230))
+
+- Bump https://github.com/pre-commit/mirrors-mypy from v2.3.1 to 2.4.0
+  ([#77](https://github.com/alawresz/climate_orchestrator/pull/77),
+  [`54f8887`](https://github.com/alawresz/climate_orchestrator/commit/54f88872649e0ea2276aadd466e3d4a2d1739c70))
+
+- Bump https://github.com/pre-commit/mirrors-mypy from v2.4.0 to 2.4.1
+  ([#91](https://github.com/alawresz/climate_orchestrator/pull/91),
+  [`b726bdc`](https://github.com/alawresz/climate_orchestrator/commit/b726bdc613ce512dac029bede5a3e236ae5fcc02))
+
+- Bump https://github.com/pre-commit/mirrors-mypy from v2.4.1 to 2.5.0
+  ([#103](https://github.com/alawresz/climate_orchestrator/pull/103),
+  [`d5bf1b6`](https://github.com/alawresz/climate_orchestrator/commit/d5bf1b6bdc6c39c39895e9711ce232c45b485b09))
+
+- Bump multidict from 6.7.1 to 6.9.1
+  ([#83](https://github.com/alawresz/climate_orchestrator/pull/83),
+  [`33a0538`](https://github.com/alawresz/climate_orchestrator/commit/33a0538dda1807afe877f7ae4030e5f62115894e))
+
+- Bump pip from 26.1.2 to 26.2 ([#59](https://github.com/alawresz/climate_orchestrator/pull/59),
+  [`46176ea`](https://github.com/alawresz/climate_orchestrator/commit/46176eae4c4587e5767c8e9d428f8aebba571e55))
+
+- Bump the github-actions group with 3 updates
+  ([#102](https://github.com/alawresz/climate_orchestrator/pull/102),
+  [`40f0258`](https://github.com/alawresz/climate_orchestrator/commit/40f0258ed3c44c8afe3e5b02169498437ca15d89))
+
+- Bump the github-actions group with 3 updates
+  ([#99](https://github.com/alawresz/climate_orchestrator/pull/99),
+  [`71a667e`](https://github.com/alawresz/climate_orchestrator/commit/71a667e77f15dac127564edf635f4e2a4de984a3))
+
+- Bump the github-actions group with 3 updates
+  ([#95](https://github.com/alawresz/climate_orchestrator/pull/95),
+  [`51be7cf`](https://github.com/alawresz/climate_orchestrator/commit/51be7cf22d87f2c56dd6b3ce4d274ad31e0c6912))
+
+- Bump the github-actions group with 3 updates
+  ([#58](https://github.com/alawresz/climate_orchestrator/pull/58),
+  [`ab1d29b`](https://github.com/alawresz/climate_orchestrator/commit/ab1d29beb945ace01d2c3072bcba703036e15a00))
+
+- Bump the github-actions group with 3 updates
+  ([#54](https://github.com/alawresz/climate_orchestrator/pull/54),
+  [`7009532`](https://github.com/alawresz/climate_orchestrator/commit/70095324fb2fd349e239fc0131a59063fa8eca7b))
+
+- Bump the github-actions group with 4 updates
+  ([#90](https://github.com/alawresz/climate_orchestrator/pull/90),
+  [`8ddac7e`](https://github.com/alawresz/climate_orchestrator/commit/8ddac7e4ce1907328be9418535b54107ccf6af80))
+
+- Bump the github-actions group with 4 updates
+  ([#86](https://github.com/alawresz/climate_orchestrator/pull/86),
+  [`3b1e6ea`](https://github.com/alawresz/climate_orchestrator/commit/3b1e6ea0acdfe7afc3a31f236936a44c6cbf7c73))
+
+- Bump the github-actions group with 4 updates
+  ([#71](https://github.com/alawresz/climate_orchestrator/pull/71),
+  [`76c516b`](https://github.com/alawresz/climate_orchestrator/commit/76c516b19f496fdb441ab8c958316d8364c5956f))
+
+- Bump the github-actions group with 4 updates
+  ([#67](https://github.com/alawresz/climate_orchestrator/pull/67),
+  [`aea1153`](https://github.com/alawresz/climate_orchestrator/commit/aea115350bcd1486fd700ed698af60e84508e693))
+
+- Bump the github-actions group with 5 updates
+  ([#105](https://github.com/alawresz/climate_orchestrator/pull/105),
+  [`c94bc39`](https://github.com/alawresz/climate_orchestrator/commit/c94bc3933e11697fc8a8a8750640405cd74a7df7))
+
+- Bump the github-actions group with 5 updates
+  ([#81](https://github.com/alawresz/climate_orchestrator/pull/81),
+  [`35d8dce`](https://github.com/alawresz/climate_orchestrator/commit/35d8dcec04e14387fcaae14a3872403b6895ddb4))
+
+- Bump the github-actions group with 5 updates
+  ([#62](https://github.com/alawresz/climate_orchestrator/pull/62),
+  [`7fa8b4d`](https://github.com/alawresz/climate_orchestrator/commit/7fa8b4df9b29e2f0d35cd1c70a8e3895264a5870))
+
+- Bump the github-actions group with 6 updates
+  ([#98](https://github.com/alawresz/climate_orchestrator/pull/98),
+  [`ed0ce0c`](https://github.com/alawresz/climate_orchestrator/commit/ed0ce0ccdcac57df61063be8612463041e2b1c97))
+
+- Bump the github-actions group with 6 updates
+  ([#73](https://github.com/alawresz/climate_orchestrator/pull/73),
+  [`caa86c5`](https://github.com/alawresz/climate_orchestrator/commit/caa86c5ebd3d18b7c5e0b6f5b41fc528d37e7976))
+
+- Bump the python-tooling group with 4 updates
+  ([#53](https://github.com/alawresz/climate_orchestrator/pull/53),
+  [`f4516ce`](https://github.com/alawresz/climate_orchestrator/commit/f4516ce6706dbbfedd13884319b9dac3d5a30bc9))
+
+- Bump the python-tooling group with 5 updates
+  ([#57](https://github.com/alawresz/climate_orchestrator/pull/57),
+  [`f6085b3`](https://github.com/alawresz/climate_orchestrator/commit/f6085b372431f1a8ddfc2e756e3e3940242d1ebe))
+
+- Bump urllib3 from 2.7.0 to 2.8.0 ([#74](https://github.com/alawresz/climate_orchestrator/pull/74),
+  [`eb6216a`](https://github.com/alawresz/climate_orchestrator/commit/eb6216a412be5fee289d41175e502693e4283637))
+
+
 ## v0.33.2 (2026-08-15)
 
 ### Bug Fixes
