@@ -316,3 +316,26 @@ async def test_non_finite_sensor_reading_is_dropped(
     data = build_snapshot(hass, [TRV_ENTITY])
     assert data.readings[TRV_ENTITY].area_temperature is None
     assert data.home_avg_temperature is None
+
+
+async def test_truncated_reading_keeps_the_last_decimal_value(
+    hass: HomeAssistant,
+    living_area: str,
+    register_entity_in_area: Callable[[str, str | None], str],
+) -> None:
+    """20.97 repeated as 20 must not start heating; a real change must pass."""
+    register_entity_in_area(TRV_ENTITY, living_area)
+    hass.states.async_set(TRV_ENTITY, "heat")
+    memory: dict[str, float] = {}
+
+    def _read(state: str) -> float | None:
+        hass.states.async_set(AREA_TEMP_SENSOR, state)
+        data = build_snapshot(hass, [TRV_ENTITY], last_decimal=memory)
+        return data.readings[TRV_ENTITY].area_temperature
+
+    assert _read("20") == 20.0  # nothing to compare with yet
+    assert _read("20.97") == 20.97
+    assert _read("20") == 20.97
+    assert _read("20.92") == 20.92
+    assert _read("19") == 19.0
+    assert _read("20") == 20.0

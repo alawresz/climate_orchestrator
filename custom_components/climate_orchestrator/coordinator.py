@@ -268,6 +268,7 @@ class SmartClimateCoordinator(DataUpdateCoordinator[SmartClimateData]):
         self._started = time.monotonic()
         self._ever_ready = False
         self._seen_available: set[str] = set()
+        self._last_decimal: dict[str, float] = {}
         # Consecutive control-cycle failures (drives the repair issue).
         self._control_failures = 0
         # The last control cycle's resolved settings (see current_settings).
@@ -555,6 +556,7 @@ class SmartClimateCoordinator(DataUpdateCoordinator[SmartClimateData]):
             home_temp_sensor=self.home_temp_sensor,
             home_humidity_sensor=self.home_humidity_sensor,
             max_age_seconds=max_age_min * 60.0,
+            last_decimal=self._last_decimal,
         )
         data = replace(data, status=self._compute_status(data))
         self._update_temp_slope(data.home_avg_temperature)
