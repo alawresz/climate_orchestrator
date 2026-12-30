@@ -69,6 +69,7 @@ def _caps(draw: st.DrawFn) -> AdapterCapabilities:
         min_temp=lo,
         max_temp=hi,
         target_step=step,
+        write_step=step,
     )
 
 

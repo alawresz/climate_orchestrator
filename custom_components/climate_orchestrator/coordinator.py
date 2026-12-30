@@ -19,7 +19,11 @@ import math
 import time
 from typing import TYPE_CHECKING, Any
 
-from homeassistant.components.climate import HVACMode
+from homeassistant.components.climate import (
+    ATTR_TARGET_TEMP_HIGH,
+    ATTR_TARGET_TEMP_LOW,
+    HVACMode,
+)
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import STATE_ON, STATE_UNAVAILABLE, STATE_UNKNOWN
 from homeassistant.core import (
@@ -27,6 +31,7 @@ from homeassistant.core import (
     Event,
     EventStateChangedData,
     HomeAssistant,
+    State,
     callback,
 )
 from homeassistant.helpers import (
@@ -94,6 +99,8 @@ from .devices.trv import (
     VALVE_OPENING_HINTS,
     find_related_number,
     local_offset,
+    offset_value,
+    read_offset,
 )
 from .drain import DrainMonitor
 from .events import EventBridge
@@ -125,7 +132,7 @@ from .settings import (
     resolve_settings,
 )
 from .supervision import DeviceSupervisor
-from .util import as_float, finite_floats, float_state
+from .util import as_float, finite_floats, float_state, sensor_celsius, to_celsius
 from .windows import WindowMonitor
 
 if TYPE_CHECKING:
@@ -628,13 +635,10 @@ class SmartClimateCoordinator(DataUpdateCoordinator[SmartClimateData]):
         # Prefer the user-set *base* band (the climate entity may display the
         # adaptive-comfort-shifted cool edge in ``target_temp_high``; reading
         # that back would re-apply the shift each cycle).
-        low = state.attributes.get(
-            "base_target_temp_low", state.attributes.get("target_temp_low")
+        low_f, high_f = (
+            self._band_edge(state, edge)
+            for edge in (ATTR_TARGET_TEMP_LOW, ATTR_TARGET_TEMP_HIGH)
         )
-        high = state.attributes.get(
-            "base_target_temp_high", state.attributes.get("target_temp_high")
-        )
-        low_f, high_f = as_float(low), as_float(high)
         if low_f is None or high_f is None:
             # Missing *or* garbage attributes (restored state is arbitrary
             # JSON) fall back to the active preset's default band.
@@ -642,10 +646,27 @@ class SmartClimateCoordinator(DataUpdateCoordinator[SmartClimateData]):
             low_f, high_f = DEFAULT_PRESETS.get(preset, DEFAULT_PRESETS[DEFAULT_PRESET])
         return state.state, Band(heat_edge=low_f, cool_edge=high_f)
 
+    def _band_edge(self, state: State, attribute: str) -> float | None:
+        """Read a band edge in Celsius.
+
+        Only the standard attribute is converted by Home Assistant; our own
+        ``base_`` one always carries Celsius.
+        """
+        if (base := as_float(state.attributes.get(f"base_{attribute}"))) is not None:
+            return base
+        value = as_float(state.attributes.get(attribute))
+        if value is None:
+            return None
+        return to_celsius(value, self.hass.config.units.temperature_unit)
+
     @callback
     def _outdoor_temp(self) -> float | None:
         """Read the configured outdoor temperature sensor, if any."""
-        return float_state(self.hass, self.outdoor_sensor)
+        sensor = self.outdoor_sensor
+        value = float_state(self.hass, sensor)
+        if sensor is None or value is None:
+            return None
+        return sensor_celsius(self.hass, sensor, value)
 
     @callback
     def _update_temp_slope(self, home_temp: float | None) -> None:
@@ -846,7 +867,7 @@ class SmartClimateCoordinator(DataUpdateCoordinator[SmartClimateData]):
                 hints = self._calibration_hints_for(trv_id)
                 number = find_related_number(self.hass, trv_id, hints)
                 if number is not None:
-                    values[number] = 0.0
+                    values[number] = offset_value(self.hass.states.get(number), 0.0)
             await self._numbers.async_adopt(trv_id, values)
 
     async def _write_valve(self, entity_id: str, number: str, pct: float) -> None:
@@ -981,7 +1002,7 @@ class SmartClimateCoordinator(DataUpdateCoordinator[SmartClimateData]):
         calibration_issue(self.hass, entity_id, "offset", missing=number is None)
         runtime = self._runtime(entity_id)
         reported = adapter.read().current_temp
-        active = float_state(self.hass, number) or 0.0
+        active = read_offset(self.hass.states.get(number)) if number else 0.0
         offset = local_offset(area_temp, reported, active)
         if number is None or offset is None or abs(offset - active) < OFFSET_MIN_CHANGE:
             return []
@@ -999,7 +1020,9 @@ class SmartClimateCoordinator(DataUpdateCoordinator[SmartClimateData]):
     ) -> None:
         if not await self._numbers.async_take_over(entity_id, number):
             return
-        await self._write_number(number, offset)
+        await self._write_number(
+            number, offset_value(self.hass.states.get(number), offset)
+        )
         self._runtime(entity_id).offset_write = OffsetWrite(
             reported=reported, written_at=time.monotonic()
         )
@@ -1343,7 +1366,7 @@ class SmartClimateCoordinator(DataUpdateCoordinator[SmartClimateData]):
         command = self._throttle_ac_setpoint(entity_id, command)
         runtime.command = command
         if reconcile(
-            device_state, command, step=adapter.capabilities().target_step
+            device_state, command, step=adapter.capabilities().write_step
         ) != Writes(None, None):
             runtime.commanded_at = time.monotonic()
         self._supervisor.watch_compliance(

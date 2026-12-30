@@ -22,6 +22,23 @@ rather than scanning entities by `device_class`:
 4. Sensors are re-resolved on area-registry updates, so changing an area's
    sensor in the UI takes effect without reconfiguring the integration.
 
+## Units
+
+All control code runs in Celsius. Values are converted where they enter or leave
+(`util.py: to_celsius` / `from_celsius`), so a Fahrenheit system works the same way:
+
+| Value                                    | Unit                                       |
+| ---------------------------------------- | ------------------------------------------ |
+| Room, home and outdoor sensors           | the sensor's `unit_of_measurement`         |
+| Climate attributes and `set_temperature` | the unit of the Home Assistant system      |
+| Forecast                                 | the weather entity's `temperature_unit`    |
+| TRV calibration number                   | its `unit_of_measurement`, as a difference |
+| Integration settings, `base_*` values    | Celsius, also on a Fahrenheit system       |
+
+On a Fahrenheit system, Home Assistant shows setpoints as whole degrees. A readback
+within 0.3 K of the command therefore counts as reached. Without this, the same
+setpoint would be written again on every cycle.
+
 ## Home-wide average
 
 The **home average** = mean across all temperature (and, separately, humidity)

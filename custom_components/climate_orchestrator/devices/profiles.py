@@ -17,12 +17,16 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
-from homeassistant.const import STATE_UNAVAILABLE, STATE_UNKNOWN
+from homeassistant.const import (
+    STATE_UNAVAILABLE,
+    STATE_UNKNOWN,
+    UnitOfTemperature,
+)
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import entity_registry as er
 
 from ..const import MAX_TEMP, MIN_TEMP, TARGET_TEMP_STEP
-from ..util import as_float
+from ..util import as_float, to_celsius
 from .model import AdapterCapabilities, DeviceState
 from .trv import LOCAL_CALIBRATION_HINTS, VALVE_OPENING_HINTS
 
@@ -30,6 +34,16 @@ if TYPE_CHECKING:
     from collections.abc import Callable, Mapping
 
     from homeassistant.core import HomeAssistant
+
+# Home Assistant shows setpoints as whole degrees Fahrenheit, so 20.5 °C reads back
+# up to 0.5 °F (0.28 K) off. A lower limit writes the setpoint again every cycle; a
+# higher one misses a change of 1 °F (0.56 K).
+_FAHRENHEIT_WRITE_STEP = 0.3
+
+
+def _celsius(value: object, unit: str) -> float | None:
+    number = as_float(value)
+    return None if number is None else to_celsius(number, unit)
 
 
 @dataclass(frozen=True, slots=True)
@@ -52,8 +66,13 @@ class DeviceProfile:
     # A sensor that at times repeats its reading without the decimals.
     cuts_off_decimals: bool = False
 
-    def read(self, state: str | None, attrs: Mapping[str, Any]) -> DeviceState:
-        """Snapshot the device from its raw state string and attributes."""
+    def read(
+        self,
+        state: str | None,
+        attrs: Mapping[str, Any],
+        unit: str = UnitOfTemperature.CELSIUS,
+    ) -> DeviceState:
+        """Snapshot the device; ``unit`` is the unit of its temperatures."""
         if state is None or state in (STATE_UNAVAILABLE, STATE_UNKNOWN):
             return DeviceState(
                 available=False, hvac_mode=None, current_temp=None, target_temp=None
@@ -61,20 +80,32 @@ class DeviceProfile:
         return DeviceState(
             available=True,
             hvac_mode=state,
-            current_temp=as_float(attrs.get(self.current_temp_attr)),
-            target_temp=as_float(attrs.get(self.target_temp_attr)),
+            current_temp=_celsius(attrs.get(self.current_temp_attr), unit),
+            target_temp=_celsius(attrs.get(self.target_temp_attr), unit),
         )
 
-    def capabilities(self, attrs: Mapping[str, Any]) -> AdapterCapabilities:
+    def capabilities(
+        self, attrs: Mapping[str, Any], unit: str = UnitOfTemperature.CELSIUS
+    ) -> AdapterCapabilities:
         """Detect what the device supports from its reported attributes."""
         modes = attrs.get("hvac_modes") or []
+        min_temp = _celsius(attrs.get("min_temp"), unit)
+        max_temp = _celsius(attrs.get("max_temp"), unit)
+        # Home Assistant does not convert the step, so its unit is not known.
+        # Read as Celsius, each setpoint is one that a Celsius device can hold.
+        step = as_float(attrs.get("target_temp_step")) or TARGET_TEMP_STEP
         return AdapterCapabilities(
             can_heat="heat" in modes,
             can_cool="cool" in modes,
             can_dry="dry" in modes,
-            min_temp=attrs.get("min_temp", MIN_TEMP),
-            max_temp=attrs.get("max_temp", MAX_TEMP),
-            target_step=attrs.get("target_temp_step", TARGET_TEMP_STEP),
+            min_temp=MIN_TEMP if min_temp is None else min_temp,
+            max_temp=MAX_TEMP if max_temp is None else max_temp,
+            target_step=step,
+            write_step=(
+                step
+                if unit == UnitOfTemperature.CELSIUS
+                else min(step, _FAHRENHEIT_WRITE_STEP)
+            ),
         )
 
     def resolve_valve_hints(self, configured: tuple[str, ...]) -> tuple[str, ...]:

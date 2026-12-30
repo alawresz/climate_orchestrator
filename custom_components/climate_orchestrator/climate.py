@@ -54,7 +54,7 @@ from .control.comfort import effective_temperature
 from .control.hysteresis import Demand
 from .entity import SmartClimateBaseEntity
 from .settings import clamped_number_value, preset_band
-from .util import as_float
+from .util import as_float, to_celsius
 
 if TYPE_CHECKING:
     from datetime import datetime
@@ -208,9 +208,18 @@ class SmartClimateClimateEntity(SmartClimateBaseEntity, RestoreEntity, ClimateEn
         # (home if enabled, else manual).
         # as_float: restored attributes come from JSON, which round-trips
         # NaN/Infinity — garbage and non-finite values are both dropped.
-        low = as_float(last.attributes.get(ATTR_TARGET_TEMP_LOW))
-        high = as_float(last.attributes.get(ATTR_TARGET_TEMP_HIGH))
-        temp = as_float(last.attributes.get(ATTR_TEMPERATURE))
+        unit = self.hass.config.units.temperature_unit
+        low, high, temp = (
+            None if value is None else to_celsius(value, unit)
+            for value in (
+                as_float(last.attributes.get(name))
+                for name in (
+                    ATTR_TARGET_TEMP_LOW,
+                    ATTR_TARGET_TEMP_HIGH,
+                    ATTR_TEMPERATURE,
+                )
+            )
+        )
         if low is not None and high is not None:
             self._manual_low = low
             self._manual_high = high

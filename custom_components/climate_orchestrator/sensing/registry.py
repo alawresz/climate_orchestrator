@@ -9,6 +9,7 @@ area sensors only; offline sensors and devices are handled gracefully
 
 from __future__ import annotations
 
+from functools import partial
 from typing import TYPE_CHECKING
 
 from homeassistant.const import STATE_ON, STATE_UNAVAILABLE, STATE_UNKNOWN
@@ -26,7 +27,7 @@ from homeassistant.util import dt as dt_util
 
 from ..devices.profiles import profile_for_entity
 from ..models import DeviceReading, HomeAvgSource, SmartClimateData, Status
-from ..util import as_float
+from ..util import as_float, sensor_celsius
 from .aggregate import mean_or_none
 
 if TYPE_CHECKING:
@@ -191,11 +192,13 @@ def build_snapshot(
     value_cache: dict[str, float | None] = {}
     stale: set[str] = set()
 
-    def resolve(entity_id: str | None) -> float | None:
+    def resolve(entity_id: str | None, *, temperature: bool = False) -> float | None:
         if entity_id is None:
             return None
         if entity_id not in value_cache:
             val, is_stale = _read_sensor(hass, entity_id, when, max_age_seconds)
+            if val is not None and temperature:
+                val = sensor_celsius(hass, entity_id, val)
             if (
                 val is not None
                 and last_decimal is not None
@@ -207,6 +210,7 @@ def build_snapshot(
                 stale.add(entity_id)
         return value_cache[entity_id]
 
+    resolve_temperature = partial(resolve, temperature=True)
     readings: dict[str, DeviceReading] = {}
     temp_sensors: set[str] = set()
     humidity_sensors: set[str] = set()
@@ -240,13 +244,15 @@ def build_snapshot(
             area_id=area_id,
             area_temperature_sensor=temp_sensor,
             area_humidity_sensor=humidity_sensor,
-            area_temperature=resolve(temp_sensor),
+            area_temperature=resolve_temperature(temp_sensor),
             area_humidity=resolve(humidity_sensor),
             window_open=window_open,
         )
 
     home_avg_temperature, temp_source = _override_or_computed(
-        resolve, home_temp_sensor, mean_or_none(resolve(s) for s in temp_sensors)
+        resolve_temperature,
+        home_temp_sensor,
+        mean_or_none(resolve_temperature(s) for s in temp_sensors),
     )
     home_avg_humidity, humidity_source = _override_or_computed(
         resolve,

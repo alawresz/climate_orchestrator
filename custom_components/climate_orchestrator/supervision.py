@@ -30,12 +30,11 @@ from .const import (
     EVENT_TYPE_OVERRIDE_ENDED,
     EVENT_TYPE_OVERRIDE_STARTED,
     OVERRIDE_SETTLE_SECONDS,
-    TARGET_TEMP_STEP,
 )
 from .devices.model import Mode
+from .devices.profiles import profile_for_entity
 from .repairs import command_ignored_issue
 from .settings import clamped_number_value
-from .util import as_float
 
 if TYPE_CHECKING:
     from collections.abc import Iterable
@@ -157,14 +156,16 @@ class DeviceSupervisor:
         ):
             return  # (un)availability churn is never a human
 
-        step = as_float(new.attributes.get("target_temp_step")) or TARGET_TEMP_STEP
+        unit = self._hass.config.units.temperature_unit
+        profile = profile_for_entity(self._hass, entity_id)
+        step = profile.capabilities(new.attributes, unit).write_step
 
         def _matches(state: State) -> bool:
             if state.state != command.hvac_mode.value:
                 return False
             if command.target_temp is None or command.hvac_mode is Mode.OFF:
                 return True
-            target = as_float(state.attributes.get("temperature"))
+            target = profile.read(state.state, state.attributes, unit).target_temp
             return target is None or abs(target - command.target_temp) < step
 
         if _matches(old) and not _matches(new):

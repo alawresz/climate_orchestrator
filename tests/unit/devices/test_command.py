@@ -21,6 +21,7 @@ CAPS = AdapterCapabilities(
     min_temp=16.0,
     max_temp=30.0,
     target_step=0.5,
+    write_step=0.5,
 )
 BAND = Band(heat_edge=20.0, cool_edge=24.0)  # target 22.0
 
@@ -89,6 +90,7 @@ def test_cooler_heat_off_without_capability() -> None:
         min_temp=16.0,
         max_temp=30.0,
         target_step=0.5,
+        write_step=0.5,
     )
     cmd = build_command(
         _decision(Demand.HEAT),
@@ -167,6 +169,7 @@ def test_heater_clamped_down_to_max_temp() -> None:
         min_temp=7.0,
         max_temp=21.0,
         target_step=0.5,
+        write_step=0.5,
     )
     cmd = build_command(
         _decision(Demand.HEAT),

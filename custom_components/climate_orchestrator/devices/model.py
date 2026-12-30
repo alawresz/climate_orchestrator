@@ -30,6 +30,8 @@ class AdapterCapabilities:
     min_temp: float
     max_temp: float
     target_step: float
+    write_step: float
+    """Smallest setpoint difference that is a real one, not a rounding error."""
 
 
 @dataclass(frozen=True, slots=True)

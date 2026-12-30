@@ -19,6 +19,7 @@ from homeassistant.components.climate import (
 )
 from homeassistant.const import ATTR_ENTITY_ID, ATTR_TEMPERATURE
 
+from ..util import from_celsius
 from .model import AdapterCapabilities, DeviceCommand, DeviceState
 from .profiles import profile_for_entity
 from .reconcile import reconcile
@@ -50,6 +51,11 @@ class ClimateAdapter:
             profile if profile is not None else profile_for_entity(hass, entity_id)
         )
 
+    @property
+    def _unit(self) -> str:
+        """The unit of all climate attributes and service data."""
+        return self.hass.config.units.temperature_unit
+
     def read(self) -> DeviceState:
         """Snapshot the device's current state."""
         state = self.hass.states.get(self.entity_id)
@@ -57,13 +63,13 @@ class ClimateAdapter:
             return DeviceState(
                 available=False, hvac_mode=None, current_temp=None, target_temp=None
             )
-        return self.profile.read(state.state, state.attributes)
+        return self.profile.read(state.state, state.attributes, self._unit)
 
     def capabilities(self) -> AdapterCapabilities:
         """Detect what the device supports from its reported attributes."""
         state = self.hass.states.get(self.entity_id)
         attrs = state.attributes if state is not None else {}
-        return self.profile.capabilities(attrs)
+        return self.profile.capabilities(attrs, self._unit)
 
     async def apply(self, command: DeviceCommand) -> None:
         """Issue the minimal service calls to reach ``command``."""
@@ -71,7 +77,7 @@ class ClimateAdapter:
         if not state.available:
             return
 
-        writes = reconcile(state, command, step=self.capabilities().target_step)
+        writes = reconcile(state, command, step=self.capabilities().write_step)
         if writes.set_hvac_mode is not None:
             await self.hass.services.async_call(
                 CLIMATE_DOMAIN,
@@ -88,7 +94,7 @@ class ClimateAdapter:
                 SERVICE_SET_TEMPERATURE,
                 {
                     ATTR_ENTITY_ID: self.entity_id,
-                    ATTR_TEMPERATURE: writes.set_temperature,
+                    ATTR_TEMPERATURE: from_celsius(writes.set_temperature, self._unit),
                 },
                 blocking=True,
             )

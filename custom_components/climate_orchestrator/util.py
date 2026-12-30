@@ -4,8 +4,14 @@ from __future__ import annotations
 
 import math
 
-from homeassistant.const import STATE_UNAVAILABLE, STATE_UNKNOWN
+from homeassistant.const import (
+    ATTR_UNIT_OF_MEASUREMENT,
+    STATE_UNAVAILABLE,
+    STATE_UNKNOWN,
+    UnitOfTemperature,
+)
 from homeassistant.core import HomeAssistant, callback
+from homeassistant.util.unit_conversion import TemperatureConverter
 
 
 def as_float(value: object) -> float | None:
@@ -47,3 +53,36 @@ def finite_floats(value: object) -> dict[str, float]:
         for k, v in value.items()
         if isinstance(v, int | float) and math.isfinite(v)
     }
+
+
+def to_celsius(value: float, unit: str | None) -> float:
+    """Convert a temperature to Celsius, the unit of all control code.
+
+    An unknown unit leaves the value as it is.
+    """
+    if (
+        unit == UnitOfTemperature.CELSIUS
+        or unit not in TemperatureConverter.VALID_UNITS
+    ):
+        return value
+    # Rounding removes float noise: 69.8 °F must give 21.0, not 20.999999999999996.
+    return round(
+        TemperatureConverter.convert(value, unit, UnitOfTemperature.CELSIUS), 2
+    )
+
+
+def from_celsius(value: float, unit: str) -> float:
+    """Convert a Celsius temperature to ``unit``."""
+    if unit == UnitOfTemperature.CELSIUS:
+        return value
+    return round(
+        TemperatureConverter.convert(value, UnitOfTemperature.CELSIUS, unit), 2
+    )
+
+
+@callback
+def sensor_celsius(hass: HomeAssistant, entity_id: str, value: float) -> float:
+    """Convert a sensor's value from its own unit, else from the system unit."""
+    state = hass.states.get(entity_id)
+    unit = state.attributes.get(ATTR_UNIT_OF_MEASUREMENT) if state else None
+    return to_celsius(value, unit or hass.config.units.temperature_unit)

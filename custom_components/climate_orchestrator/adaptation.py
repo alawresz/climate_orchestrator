@@ -25,6 +25,7 @@ from .const import (
 from .control.adaptive_comfort import adaptive_band, running_mean_update
 from .control.forecast import expand_forecast
 from .models import Band
+from .util import to_celsius
 
 if TYPE_CHECKING:
     from homeassistant.core import HomeAssistant
@@ -159,6 +160,11 @@ class WeatherAdaptation:
         device_block = response.get(weather_entity)
         if not isinstance(device_block, dict):
             return None
+        # A weather entity can have its own unit, set in its options.
+        state = self._hass.states.get(weather_entity)
+        unit = (
+            state.attributes.get("temperature_unit") if state else None
+        ) or self._hass.config.units.temperature_unit
         entries = device_block.get("forecast")
         if not isinstance(entries, list):
             return None
@@ -171,7 +177,7 @@ class WeatherAdaptation:
                     and not isinstance(temp, bool)
                     and math.isfinite(temp)
                 ):
-                    temps.append(float(temp))
+                    temps.append(to_celsius(float(temp), unit))
         return temps or None
 
     def is_forecast_failing(self, *, threshold: float) -> bool:
