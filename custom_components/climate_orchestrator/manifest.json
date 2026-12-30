@@ -1,6 +1,7 @@
 {
   "domain": "climate_orchestrator",
   "name": "Climate Orchestrator",
+  "categories": ["climate"],
   "codeowners": ["@alawresz"],
   "config_flow": true,
   "dependencies": [],
