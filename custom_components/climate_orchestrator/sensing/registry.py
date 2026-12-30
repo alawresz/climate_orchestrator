@@ -24,6 +24,7 @@ from homeassistant.helpers import (
 )
 from homeassistant.util import dt as dt_util
 
+from ..devices.profiles import profile_for_entity
 from ..models import DeviceReading, HomeAvgSource, SmartClimateData, Status
 from ..util import as_float
 from .aggregate import mean_or_none
@@ -34,6 +35,8 @@ if TYPE_CHECKING:
 
 # binary_sensor device classes that count as a window/door being open.
 _WINDOW_CLASSES = frozenset({"window", "door", "opening", "garage_door"})
+# The FP300 reports two decimals.
+_MAX_CUT_OFF = 0.99
 
 
 @callback
@@ -84,21 +87,28 @@ def _read_sensor(
 def _undo_truncation(
     entity_id: str, value: float, last_decimal: dict[str, float]
 ) -> float:
-    """Replace a truncated reading with the last one that had decimals.
+    """Estimate the real value of a reading with the decimals cut off.
 
-    The Aqara FP300 repeats its reading each hour with the decimals cut off
-    (20.97 as 20) and holds it for up to an hour, which starts heating in a
-    warm room. A true whole number is held back by less than 1 degree, and only
-    until the next report.
+    The Aqara FP300 repeats its reading each hour without decimals (20.97 as
+    20), sometimes just before the full value, which starts heating in a warm
+    room. The estimate is the value nearest to the last decimal reading that
+    truncates to the reported number. A true whole number is thus off by less
+    than 1 degree, and only until the next report, so do not use this on a
+    sensor without the fault.
     """
     if not value.is_integer():
         last_decimal[entity_id] = value
         return value
     previous = last_decimal.get(entity_id)
-    if previous is not None and int(previous) == value:
-        return previous
-    last_decimal.pop(entity_id, None)
-    return value
+    # A larger step is not sensor noise; it also frees a sensor that changed to
+    # whole numbers for good.
+    if previous is None or abs(int(previous) - value) > 1:
+        last_decimal.pop(entity_id, None)
+        return value
+    # Truncation is toward zero, so the lost part is negative below zero.
+    low = value if value > 0 else value - _MAX_CUT_OFF
+    high = value if value < 0 else value + _MAX_CUT_OFF
+    return min(max(previous, low), high)
 
 
 @callback
@@ -186,7 +196,11 @@ def build_snapshot(
             return None
         if entity_id not in value_cache:
             val, is_stale = _read_sensor(hass, entity_id, when, max_age_seconds)
-            if val is not None and last_decimal is not None:
+            if (
+                val is not None
+                and last_decimal is not None
+                and profile_for_entity(hass, entity_id).cuts_off_decimals
+            ):
                 val = _undo_truncation(entity_id, val, last_decimal)
             value_cache[entity_id] = val
             if is_stale:

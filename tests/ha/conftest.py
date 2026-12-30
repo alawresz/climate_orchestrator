@@ -7,6 +7,7 @@ from unittest.mock import PropertyMock, patch
 
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import area_registry as ar
+from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import entity_registry as er
 import pytest
 from pytest_homeassistant_custom_component.common import MockConfigEntry
@@ -76,6 +77,33 @@ def living_area(hass: HomeAssistant) -> str:
         humidity_entity_id=AREA_HUMIDITY_SENSOR,
     )
     return area.id
+
+
+@pytest.fixture
+def area_sensor_model(hass: HomeAssistant) -> Callable[[str], None]:
+    """Return a helper that puts the area temperature sensor on a device model."""
+
+    def _set(model: str) -> None:
+        entry = MockConfigEntry(domain="test")
+        entry.add_to_hass(hass)
+        device = dr.async_get(hass).async_get_or_create(
+            config_entry_id=entry.entry_id,
+            identifiers={("test", "area_sensor")},
+            model=model,
+        )
+        # The registry gives a new entity another id while the state exists.
+        hass.states.async_remove(AREA_TEMP_SENSOR)
+        domain, object_id = AREA_TEMP_SENSOR.split(".", 1)
+        sensor = er.async_get(hass).async_get_or_create(
+            domain,
+            "test",
+            "u_area_sensor",
+            suggested_object_id=object_id,
+            device_id=device.id,
+        )
+        assert sensor.entity_id == AREA_TEMP_SENSOR
+
+    return _set
 
 
 @pytest.fixture

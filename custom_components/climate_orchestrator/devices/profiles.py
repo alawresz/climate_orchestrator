@@ -34,7 +34,7 @@ if TYPE_CHECKING:
 
 @dataclass(frozen=True, slots=True)
 class DeviceProfile:
-    """How to read and discover one class of climate device.
+    """How to read and discover one class of climate device or room sensor.
 
     All fields default to the standard Home Assistant climate contract, so the
     bare ``DeviceProfile()`` *is* the generic profile. A concrete profile sets
@@ -49,6 +49,8 @@ class DeviceProfile:
     # the user-configured (or global default) hints; a tuple overrides them.
     valve_hints: tuple[str, ...] | None = None
     calibration_hints: tuple[str, ...] | None = None
+    # A sensor that at times repeats its reading without the decimals.
+    cuts_off_decimals: bool = False
 
     def read(self, state: str | None, attrs: Mapping[str, Any]) -> DeviceState:
         """Snapshot the device from its raw state string and attributes."""
@@ -99,6 +101,8 @@ SONOFF_TRVZB = DeviceProfile(
     calibration_hints=LOCAL_CALIBRATION_HINTS,
 )
 
+AQARA_FP300 = DeviceProfile(name="aqara_fp300", cuts_off_decimals=True)
+
 
 def _is_sonoff_trvzb(
     _integration: str | None, _manufacturer: str | None, model: str | None
@@ -107,11 +111,21 @@ def _is_sonoff_trvzb(
     return model is not None and "trvzb" in model
 
 
+def _is_aqara_fp300(
+    _integration: str | None, _manufacturer: str | None, model: str | None
+) -> bool:
+    """Match the display name (Zigbee2MQTT) or the raw Zigbee model (ZHA)."""
+    return model is not None and (
+        "fp300" in model or model == "lumi.sensor_occupy.agl8"
+    )
+
+
 # A matcher takes the lower-cased (integration, manufacturer, model) and says
 # whether its profile applies. Tried in order; first match wins, GENERIC is the
 # implicit fallback. Concrete entries are added as hardware support lands.
 _PROFILES: tuple[tuple[Callable[..., bool], DeviceProfile], ...] = (
     (_is_sonoff_trvzb, SONOFF_TRVZB),
+    (_is_aqara_fp300, AQARA_FP300),
 )
 
 
@@ -132,7 +146,7 @@ def resolve_profile(
 
 
 def profile_for_entity(hass: HomeAssistant, entity_id: str) -> DeviceProfile:
-    """Resolve the profile for a climate entity via the device registry."""
+    """Resolve the profile for an entity via the device registry."""
     ent_reg = er.async_get(hass)
     entry = ent_reg.async_get(entity_id)
     if entry is None:

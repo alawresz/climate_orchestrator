@@ -11,6 +11,7 @@ from homeassistant.helpers import area_registry as ar
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import entity_registry as er
 from homeassistant.util import dt as dt_util
+import pytest
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 from custom_components.climate_orchestrator.models import HomeAvgSource
@@ -21,6 +22,8 @@ from tests.conftest import (
     AREA_TEMP_SENSOR,
     TRV_ENTITY,
 )
+
+FP300 = "Presence sensor FP300"
 
 
 async def test_resolves_area_sensors_and_home_average(
@@ -322,9 +325,11 @@ async def test_truncated_reading_keeps_the_last_decimal_value(
     hass: HomeAssistant,
     living_area: str,
     register_entity_in_area: Callable[[str, str | None], str],
+    area_sensor_model: Callable[[str], None],
 ) -> None:
     """20.97 repeated as 20 must not start heating; a real change must pass."""
     register_entity_in_area(TRV_ENTITY, living_area)
+    area_sensor_model(FP300)
     hass.states.async_set(TRV_ENTITY, "heat")
     memory: dict[str, float] = {}
 
@@ -337,5 +342,58 @@ async def test_truncated_reading_keeps_the_last_decimal_value(
     assert _read("20.97") == 20.97
     assert _read("20") == 20.97
     assert _read("20.92") == 20.92
-    assert _read("19") == 19.0
+    assert _read("18") == 18.0  # too far away to be a cut-off value
     assert _read("20") == 20.0
+
+
+@pytest.mark.parametrize(
+    ("previous", "cut_off", "expected"),
+    [
+        ("21.01", "20", 20.99),
+        ("22.09", "21", 21.99),
+        ("20.97", "21", 21.0),
+        ("0.4", "0", 0.4),
+        ("-0.4", "0", -0.4),
+        ("-2.3", "-1", -1.99),
+        ("-0.5", "-1", -1.0),
+    ],
+)
+async def test_truncated_reading_ahead_of_the_full_value(
+    hass: HomeAssistant,
+    living_area: str,
+    register_entity_in_area: Callable[[str, str | None], str],
+    area_sensor_model: Callable[[str], None],
+    previous: str,
+    cut_off: str,
+    expected: float,
+) -> None:
+    """The FP300 sends 20 about 0.1 s before 20.82, when 21.01 came before."""
+    register_entity_in_area(TRV_ENTITY, living_area)
+    area_sensor_model(FP300)
+    hass.states.async_set(TRV_ENTITY, "heat")
+    memory: dict[str, float] = {}
+    for state in (previous, cut_off):
+        hass.states.async_set(AREA_TEMP_SENSOR, state)
+        data = build_snapshot(hass, [TRV_ENTITY], last_decimal=memory)
+    assert data.readings[TRV_ENTITY].area_temperature == pytest.approx(expected)
+
+
+@pytest.mark.parametrize("model", [None, "Temperature and humidity sensor T1"])
+async def test_whole_number_from_another_sensor_is_not_changed(
+    hass: HomeAssistant,
+    living_area: str,
+    register_entity_in_area: Callable[[str, str | None], str],
+    area_sensor_model: Callable[[str], None],
+    model: str | None,
+) -> None:
+    """A sensor with 0.5 steps really is at 20.0 after 20.5."""
+    register_entity_in_area(TRV_ENTITY, living_area)
+    if model is not None:
+        area_sensor_model(model)
+    hass.states.async_set(TRV_ENTITY, "heat")
+    memory: dict[str, float] = {}
+    for state in ("20.5", "20.0", "21.5", "20.0"):
+        hass.states.async_set(AREA_TEMP_SENSOR, state)
+        data = build_snapshot(hass, [TRV_ENTITY], last_decimal=memory)
+        assert data.readings[TRV_ENTITY].area_temperature == float(state)
+    assert memory == {}

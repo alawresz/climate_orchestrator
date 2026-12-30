@@ -21,6 +21,7 @@ only what differs:
 | `target_temp_attr`  | Attribute carrying the active setpoint            | `temperature`           |
 | `valve_hints`       | Name fragments for the valve-opening `number`     | `None` (use configured) |
 | `calibration_hints` | Name fragments for the local-calibration `number` | `None` (use configured) |
+| `cuts_off_decimals` | Room sensor that at times drops the decimals      | `False`                 |
 
 Profiles are matched per entity by `(integration, manufacturer, model)`, read
 from the device registry. The first matcher that returns `True` wins; otherwise

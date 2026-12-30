@@ -8,6 +8,7 @@ from custom_components.climate_orchestrator.const import (
     TARGET_TEMP_STEP,
 )
 from custom_components.climate_orchestrator.devices.profiles import (
+    AQARA_FP300,
     GENERIC,
     SONOFF_TRVZB,
     DeviceProfile,
@@ -118,6 +119,19 @@ def test_sonoff_trvzb_matches_by_model_across_integrations() -> None:
         resolve_profile(integration="zha", manufacturer="eWeLink", model="TRVZB")
         is SONOFF_TRVZB
     )
+
+
+def test_aqara_fp300_matches_in_zigbee2mqtt_and_zha() -> None:
+    """Only the FP300 gets the cut-off correction, not its FP310 sibling."""
+    for model in ("Presence sensor FP300", "lumi.sensor_occupy.agl8"):
+        profile = resolve_profile(integration="mqtt", manufacturer="Aqara", model=model)
+        assert profile is AQARA_FP300
+        assert profile.cuts_off_decimals
+    other = resolve_profile(
+        integration="zha", manufacturer="Aqara", model="lumi.sensor_occupy.acn1"
+    )
+    assert other is GENERIC
+    assert not other.cuts_off_decimals
 
 
 def test_sonoff_profile_carries_the_canonical_discovery_hints() -> None:

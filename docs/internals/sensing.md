@@ -78,6 +78,21 @@ raises the `stale_sensor` repair. Measuring from `last_reported` (not
 `last_changed`) means a legitimately stable temperature isn't mistaken for
 stale.
 
+## Readings with the decimals cut off
+
+The Aqara FP300 repeats its reading each hour without the decimals (20.97 as
+20), sometimes just before the full value. Taken literally, that starts heating
+in a warm room. For this model only (the `cuts_off_decimals` field of its
+[device profile](../project/adding-hardware.md)), `build_snapshot` reads a whole
+number as a range (20 is 20.00 to 20.99) and uses the value in it that is
+nearest to the last decimal reading. A step of more than one whole number from that reading is accepted as
+it is. The last decimal readings are [persisted](persistence.md), because the
+cut-off value is often the first one after a restart.
+
+Readings from all other sensors are used as they are. A sensor with steps of 0.5
+really is at 20.0 after 20.5. The model comes from the device registry, so a
+template or group helper on top of an FP300 does not get the correction.
+
 Availability degradation more broadly — offline devices, the home average over
 available sensors only, the `initializing`/`ok`/`degraded` status — is covered
 in [Device control](device-control.md#availability-and-graceful-degradation).

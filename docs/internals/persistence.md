@@ -15,8 +15,10 @@ restored data back onto runtime state. The stores hold:
 - learned MPC parameters/observer state per device,
 - the latched per-device demand,
 - the self-tuning AC bias per device,
-- the running-mean outdoor temperature (rmot), and
-- the last valve-maintenance timestamp.
+- the running-mean outdoor temperature (rmot),
+- the last valve-maintenance timestamp, and
+- the last decimal reading per Aqara FP300 (see
+  [Sensing](sensing.md#readings-with-the-decimals-cut-off)).
 
 All of it is restored on startup with safe priors. Beyond the store, every
 tunable persists via `RestoreNumber`/`RestoreEntity` and re-runs control on

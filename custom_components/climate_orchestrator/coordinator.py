@@ -260,6 +260,17 @@ def _build_global_input(
     )
 
 
+def _finite_floats(value: object) -> dict[str, float]:
+    """Keep the usable numbers of a persisted mapping, which may be corrupt."""
+    if not isinstance(value, dict):
+        return {}
+    return {
+        k: float(v)
+        for k, v in value.items()
+        if isinstance(v, int | float) and math.isfinite(v)
+    }
+
+
 class SmartClimateCoordinator(DataUpdateCoordinator[SmartClimateData]):
     """Coordinate sensor resolution and (later) control for the whole home."""
 
@@ -422,16 +433,16 @@ class SmartClimateCoordinator(DataUpdateCoordinator[SmartClimateData]):
                 maint["rmot"]
             ):
                 self._adaptation.rmot = float(maint["rmot"])
-            if isinstance(integral := maint.get("ac_bias_integral"), dict):
-                for k, v in integral.items():
-                    if k in managed and isinstance(v, int | float) and math.isfinite(v):
-                        self._runtime(k).ac_bias_integral = float(v)
+            for k, v in _finite_floats(maint.get("ac_bias_integral")).items():
+                if k in managed:
+                    self._runtime(k).ac_bias_integral = v
             if isinstance(demand := maint.get("last_demand"), dict):
                 # StrEnum members compare equal to their string values, so the
                 # raw persisted strings can be checked against the enum itself.
                 for k, v in demand.items():
                     if k in managed and v in set(Demand):
                         self._runtime(k).demand = Demand(v)
+            self._last_decimal = _finite_floats(maint.get("last_decimal"))
 
     @callback
     def _state_persist_data(self) -> dict[str, Any]:
@@ -443,6 +454,9 @@ class SmartClimateCoordinator(DataUpdateCoordinator[SmartClimateData]):
                 k: rt.ac_bias_integral for k, rt in self._devices.items()
             },
             "last_demand": {k: rt.demand.value for k, rt in self._devices.items()},
+            "last_decimal": {
+                k: v for k, v in self._last_decimal.items() if k in self._tracked
+            },
         }
 
     @callback

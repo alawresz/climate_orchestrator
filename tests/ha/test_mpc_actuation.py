@@ -591,6 +591,28 @@ async def test_persisted_state_for_unmanaged_devices_is_dropped(
     assert "climate.removed_ac" not in state_payload(fresh)["ac_bias_integral"]
 
 
+async def test_cut_off_reading_after_a_restart_does_not_heat(
+    hass: HomeAssistant,
+    init_integration: MockConfigEntry,
+    area_sensor_model: Callable[[str], None],
+) -> None:
+    """The first reading after a restart is often the cut-off one."""
+    area_sensor_model("Presence sensor FP300")
+    before: SmartClimateCoordinator = init_integration.runtime_data
+    hass.states.async_set(AREA_TEMP_SENSOR, "21.38")
+    await before.async_refresh()
+    await hass.async_block_till_done()
+    saved = state_payload(before)
+    assert saved["last_decimal"][AREA_TEMP_SENSOR] == 21.38
+    await state_store(before).async_save(saved)
+
+    fresh = SmartClimateCoordinator(hass, init_integration)
+    await fresh.async_load_mpc()
+    hass.states.async_set(AREA_TEMP_SENSOR, "21")
+    await fresh.async_refresh()
+    assert fresh.data.readings[TRV_ENTITY].area_temperature == 21.38
+
+
 async def test_learned_state_saves_are_rate_limited(
     hass: HomeAssistant, init_integration: MockConfigEntry
 ) -> None:
