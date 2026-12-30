@@ -2,6 +2,17 @@
 
 <!-- version list -->
 
+## v0.35.2 (2026-12-30)
+
+### Bug Fixes
+
+- Convert temperatures on a Fahrenheit system
+  ([`7f58f42`](https://github.com/alawresz/climate_orchestrator/commit/7f58f420fd098fe86251cac78988f5ff450e8072))
+
+- Give the TRVs their own calibration and valve limits back
+  ([`e965bf2`](https://github.com/alawresz/climate_orchestrator/commit/e965bf22ba2501817235b87ccc58954b90cbb026))
+
+
 ## v0.35.1 (2026-12-30)
 
 ### Bug Fixes
