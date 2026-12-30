@@ -146,6 +146,9 @@ EVENT_TYPE_OVERRIDE_ENDED: Final = "manual_override_ended"
 # the whole-home climate entity reasserts control over every device at once.
 MANUAL_OVERRIDE_DURATION_DEFAULT: Final = 60.0  # minutes
 MANUAL_OVERRIDE_DURATION_MAX: Final = 480.0
+# After a write, Zigbee TRVs report old and new setpoints in mixed order for up
+# to about 5 s. A stale report in that time is not a human.
+OVERRIDE_SETTLE_SECONDS: Final = 30.0
 
 # Post-restart warm-up window. Until a managed device first reports a usable
 # temperature, the orchestrator reports ``initializing`` for this long and holds

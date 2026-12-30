@@ -203,6 +203,11 @@ def expire_persist_limiter(coordinator: SmartClimateCoordinator) -> None:
     coordinator._stores._last_persist = time.monotonic() - 1000.0
 
 
+def settle_command(coordinator: SmartClimateCoordinator, entity_id: str) -> None:
+    """Let the device's report delay pass, so a change now reads as a human."""
+    runtime(coordinator, entity_id).commanded_at = None
+
+
 def maintenance_clock(coordinator: SmartClimateCoordinator) -> float | None:
     """Wall-clock epoch of the last valve maintenance run (None = never)."""
     return coordinator.last_maintenance

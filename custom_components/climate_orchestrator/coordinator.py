@@ -83,8 +83,9 @@ from .control.slope import temperature_slope_per_min
 from .control.throttle import throttle_setpoint
 from .devices.adapter import ClimateAdapter
 from .devices.command import build_command
-from .devices.model import DeviceCommand, Mode
+from .devices.model import DeviceCommand, Mode, Writes
 from .devices.profiles import profile_for_entity
+from .devices.reconcile import reconcile
 from .devices.trv import (
     LOCAL_CALIBRATION_HINTS,
     VALVE_OPENING_HINTS,
@@ -168,6 +169,9 @@ class DeviceRuntime:
 
     valve: float | None = None
     """Last commanded valve fraction (0..1) in MPC mode."""
+
+    commanded_at: float | None = None
+    """Monotonic time of the last climate write (manual-override detection)."""
 
     ac_bias_integral: float = 0.0
     """Integral accumulator for the self-tuning AC setpoint bias."""
@@ -1214,6 +1218,10 @@ class SmartClimateCoordinator(DataUpdateCoordinator[SmartClimateData]):
         )
         command = self._throttle_ac_setpoint(entity_id, command)
         runtime.command = command
+        if reconcile(
+            device_state, command, step=adapter.capabilities().target_step
+        ) != Writes(None, None):
+            runtime.commanded_at = time.monotonic()
         self._supervisor.watch_compliance(
             entity_id, runtime, device_state.hvac_mode, command.hvac_mode.value
         )

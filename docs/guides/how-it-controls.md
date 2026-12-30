@@ -92,6 +92,9 @@ adjusted by a human (or an external automation), and the orchestrator **stands
 back from that device** for the **Manual override duration** (default 60 min,
 `0` disables the takeover).
 
+A change in the first 30 seconds after a command does not count, because battery
+TRVs can report old values late.
+
 While a device is overridden it receives no commands at all, its MPC learning
 pauses (so the model isn't poisoned by samples it can't explain), and the
 *HVAC action reason* sensor reports `Paused — manual override` for it (the
