@@ -2,6 +2,24 @@
 
 <!-- version list -->
 
+## v0.34.0 (2026-12-30)
+
+### Continuous Integration
+
+- Run HACS validation without ignored checks
+  ([`8d7ebb8`](https://github.com/alawresz/climate_orchestrator/commit/8d7ebb8c99ce182c66c56bd4b050bd5ef5d7f289))
+
+### Documentation
+
+- Add Marketplace install and upgrade steps
+  ([`22909b5`](https://github.com/alawresz/climate_orchestrator/commit/22909b543dda81c80df339f1afe412fc5b425945))
+
+### Features
+
+- Add the climate category for the Marketplace
+  ([`c43e191`](https://github.com/alawresz/climate_orchestrator/commit/c43e191532049e4e62e95f133717822034b3f103))
+
+
 ## v0.33.3 (2026-12-30)
 
 ### Bug Fixes
