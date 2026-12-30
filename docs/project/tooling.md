@@ -138,11 +138,10 @@ when the same ref is pushed again, and every job carries a 30-minute timeout
 - **hassfest** (integration changes) — `home-assistant/actions/hassfest`
   validates the manifest/structure, including `strings.json`.
 - **hacs** (integration changes) — `hacs/action` with `category: integration`.
-  `ignore: brands` stays: that check looks for the domain in
-  `home-assistant/brands`, while since HA 2026.3 the icons ship *inside* the
-  integration — `custom_components/climate_orchestrator/brand/icon.png` +
-  `icon@2x.png`, served via the local brands proxy API and taking priority
-  over the CDN; the SVG source stays in the repo-root `brand/`.
+  It runs with no `ignore`, because the Marketplace catalog (`hacs/default`)
+  rejects repositories that skip a check. The brands check passes on
+  `custom_components/climate_orchestrator/brand/icon.png`. The SVG source stays
+  in the repo-root `brand/`.
 
 Two scheduled workflows complement CI; each files (or bumps) a `ci`-labelled
 tracking issue when it fails and closes it again on the first green run,

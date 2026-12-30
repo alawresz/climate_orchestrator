@@ -201,9 +201,6 @@ jobs:
       # Same accepted risk as hassfest: validation-only, read-only token.
       - uses: hacs/action@main # zizmor: ignore[unpinned-uses]
         with:
+          # Do not add `ignore`: the Marketplace catalog (hacs/default) rejects
+          # repositories that skip a check.
           category: integration
-          # The HACS brands check looks for the domain in home-assistant/brands;
-          # since HA 2026.3 the icons ship inside the integration instead
-          # (custom_components/climate_orchestrator/brand/), which takes
-          # priority over the CDN. Keep ignoring the upstream-repo check.
-          ignore: brands
