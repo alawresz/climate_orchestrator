@@ -53,6 +53,9 @@ default), `mpc` (drive valve via MPC), `offset` (bias local temperature).
   heating (idle/off/window/gated), the valve is explicitly driven to **0%**
   rather than left at its last commanded opening — otherwise a TRV can linger
   open and keep heating (a recurring failure mode in comparable integrations).
+  The TRVZB has two limits: `valve_opening_degree` applies when its own loop calls
+  for heat, and `valve_closing_degree` applies when it does not. MPC writes
+  `closing = 100 − opening`, so the position does not depend on that loop.
 
     !!! warning "Hardware-unvalidated"
 
@@ -62,7 +65,12 @@ default), `mpc` (drive valve via MPC), `offset` (bias local temperature).
 - **Secondary/fallback (`offset`):** `local_temperature_calibration` offset —
   feed the TRV a biased local temperature (true measured − external truth) so
   its internal loop keeps the valve open until the *room* reaches target. Used
-  when valve control is unavailable or as a complement.
+  when valve control is unavailable or as a complement. The TRV's reported
+  temperature already includes the active calibration, so the new value is
+  `active + (area − reported)`. A write needs a change of `OFFSET_MIN_CHANGE`,
+  the interval `OFFSET_MIN_INTERVAL_SECONDS`, and a TRV reading that changed
+  after the last write. Without the last condition, a slow report would add the
+  same error two times.
 
 - **Forecast preconditioning** (opt-in, MPC mode only) feeds the weather
   entity's hourly forecast into the valve optimisation so a radiator pre-heats

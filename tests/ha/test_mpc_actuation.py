@@ -7,7 +7,8 @@ from typing import Any
 from unittest.mock import patch
 
 from homeassistant.const import ATTR_ENTITY_ID
-from homeassistant.core import HomeAssistant
+from homeassistant.core import HomeAssistant, ServiceCall
+from homeassistant.helpers import entity_registry as er
 import pytest
 from pytest_homeassistant_custom_component.common import (
     MockConfigEntry,
@@ -19,11 +20,13 @@ from custom_components.climate_orchestrator.control.mpc.controller import MpcCon
 from custom_components.climate_orchestrator.coordinator import SmartClimateCoordinator
 from tests.conftest import AC_ENTITY, AREA_TEMP_SENSOR, TRV_ENTITY
 from tests.ha.helpers import (
+    expire_offset_interval,
     expire_persist_limiter,
     has_runtime,
     maintenance_clock,
     mpc_payload,
     mpc_store,
+    refresh,
     rmot,
     runtime,
     select_calibration_mode,
@@ -36,6 +39,7 @@ from tests.ha.helpers import (
 )
 
 VALVE_NUMBER = "number.trv_1_valve_opening_degree"
+CLOSING_NUMBER = "number.trv_1_valve_closing_degree"
 CALIBRATION_NUMBER = "number.trv_1_local_temperature_calibration"
 # The TRV reports its own (low) internal reading alongside the room sensor.
 _TRV_ATTRS = {"current_temperature": 18.0, "temperature": 21.0}
@@ -68,6 +72,106 @@ async def test_mpc_mode_writes_valve_number(
     set_value = async_mock_service(hass, "number", "set_value")
     await _engage_mpc_heating(hass, config_entry, entity_id_for)
     assert any(call.data[ATTR_ENTITY_ID] == VALVE_NUMBER for call in set_value)
+
+
+async def _add_closing_number(hass: HomeAssistant, value: str) -> None:
+    """Give the TRV the TRVZB's second limit."""
+    registry = er.async_get(hass)
+    trv = registry.async_get(TRV_ENTITY)
+    assert trv is not None
+    registry.async_get_or_create(
+        "number",
+        "test",
+        "u_valve_closing_degree",
+        suggested_object_id="trv_1_valve_closing_degree",
+        device_id=trv.device_id,
+    )
+    hass.states.async_set(CLOSING_NUMBER, value)
+
+
+@pytest.mark.parametrize(("room", "opening"), [("17.0", 100.0), ("25.0", 0.0)])
+async def test_mpc_sets_both_valve_limits(
+    hass: HomeAssistant,
+    config_entry: MockConfigEntry,
+    living_area: str,
+    entity_id_for: Callable[[str, str], str],
+    room: str,
+    opening: float,
+) -> None:
+    """Opening alone leaves a TRV with closing 0 fully open at 0%."""
+    await setup_trv_with_number(
+        hass, config_entry, living_area, number_value="50", trv_attrs=_TRV_ATTRS
+    )
+    await _add_closing_number(hass, "42")
+    set_value = async_mock_service(hass, "number", "set_value")
+    hass.states.async_set(AREA_TEMP_SENSOR, room)
+    cid = config_entry.entry_id
+    await select_calibration_mode(hass, cid, "mpc")
+    await set_desired_preset(hass, entity_id_for("climate", cid))
+    await refresh(hass, config_entry)
+    last = {c.data[ATTR_ENTITY_ID]: c.data["value"] for c in set_value}
+    assert last == {VALVE_NUMBER: opening, CLOSING_NUMBER: 100.0 - opening}
+
+
+async def test_mpc_writes_whole_percents(
+    hass: HomeAssistant,
+    config_entry: MockConfigEntry,
+    living_area: str,
+    entity_id_for: Callable[[str, str], str],
+) -> None:
+    """The TRV truncates 22.9 to 22, which then looks like a change each cycle."""
+    await setup_trv_with_number(hass, config_entry, living_area, trv_attrs=_TRV_ATTRS)
+    set_value = async_mock_service(hass, "number", "set_value")
+    with patch(
+        "custom_components.climate_orchestrator.control.mpc.controller"
+        ".preconditioned_valve_pct",
+        return_value=22.9,
+    ):
+        await _engage_mpc_heating(hass, config_entry, entity_id_for)
+    assert set_value
+    assert {c.data["value"] for c in set_value} == {23.0}
+
+
+@pytest.mark.parametrize("mode", ["mpc", "target"])
+async def test_leaving_offset_mode_clears_the_calibration(
+    hass: HomeAssistant,
+    config_entry: MockConfigEntry,
+    living_area: str,
+    entity_id_for: Callable[[str, str], str],
+    mode: str,
+) -> None:
+    """A stale +8.5 makes a cold TRV read 29.5, so it never opens."""
+    await _setup_offset_heating(hass, config_entry, living_area)
+    written = _emulate_calibrated_trv(hass, raw=22.0)
+    await set_desired_preset(hass, entity_id_for("climate", config_entry.entry_id))
+    await refresh(hass, config_entry)
+    await select_calibration_mode(hass, config_entry.entry_id, mode)
+    await refresh(hass, config_entry)
+    assert written == [-5.0, 0.0]
+
+
+async def test_mpc_aims_at_the_offset_band(
+    hass: HomeAssistant,
+    config_entry: MockConfigEntry,
+    living_area: str,
+    entity_id_for: Callable[[str, str], str],
+) -> None:
+    """A room at 22.0 with a +3 offset is cold, so MPC must open the valve."""
+    await setup_trv_with_number(hass, config_entry, living_area, trv_attrs=_TRV_ATTRS)
+    set_value = async_mock_service(hass, "number", "set_value")
+    cid = config_entry.entry_id
+    hass.states.async_set(
+        entity_id_for("number", f"{cid}_area_offset_{living_area}"), "3.0"
+    )
+    await select_calibration_mode(hass, cid, "mpc")
+    await set_desired_preset(hass, entity_id_for("climate", cid))
+    hass.states.async_set(AREA_TEMP_SENSOR, "22.0")
+    await refresh(hass, config_entry)
+    written = [
+        c.data["value"] for c in set_value if c.data[ATTR_ENTITY_ID] == VALVE_NUMBER
+    ]
+    assert written
+    assert written[-1] > 0.0
 
 
 async def test_mpc_closes_valve_when_not_heating(
@@ -171,6 +275,176 @@ async def test_offset_mode_writes_calibration_number(
     assert written  # the calibration number was written while heating
     # area 17.0 - TRV's own 18.0 = -1.0
     assert written[-1] == pytest.approx(-1.0, abs=0.01)
+
+
+def _emulate_calibrated_trv(
+    hass: HomeAssistant, *, raw: float, offset: float = 0.0, echo: bool = True
+) -> list[float]:
+    """Emulate TRV firmware that adds its calibration to the reported reading.
+
+    With ``echo`` off the number updates but the climate reading stays stale,
+    like a battery TRV that has not sent a new report yet.
+    """
+    written: list[float] = []
+
+    def _report(value: float) -> None:
+        state = hass.states.get(TRV_ENTITY)
+        hass.states.async_set(
+            TRV_ENTITY,
+            state.state,
+            {**state.attributes, "current_temperature": round(raw + value, 1)},
+        )
+
+    async def _set_value(call: ServiceCall) -> None:
+        if call.data[ATTR_ENTITY_ID] != CALIBRATION_NUMBER:
+            return
+        written.append(call.data["value"])
+        hass.states.async_set(CALIBRATION_NUMBER, str(call.data["value"]))
+        if echo:
+            _report(call.data["value"])
+
+    hass.services.async_register("number", "set_value", _set_value)
+    hass.states.async_set(CALIBRATION_NUMBER, str(offset))
+    _report(offset)
+    return written
+
+
+async def _setup_offset_heating(
+    hass: HomeAssistant,
+    config_entry: MockConfigEntry,
+    living_area: str,
+) -> SmartClimateCoordinator:
+    """Set up an offset-mode TRV in a cold room (17.0) with the system on."""
+    coordinator = await setup_trv_with_number(
+        hass,
+        config_entry,
+        living_area,
+        number_suffix="local_temperature_calibration",
+        trv_attrs={"current_temperature": 22.0},
+    )
+    hass.states.async_set(AREA_TEMP_SENSOR, "17.0")
+    await select_calibration_mode(hass, config_entry.entry_id, "offset")
+    return coordinator
+
+
+async def test_offset_mode_settles_after_one_write(
+    hass: HomeAssistant,
+    config_entry: MockConfigEntry,
+    living_area: str,
+    entity_id_for: Callable[[str, str], str],
+) -> None:
+    """The TRV's reading already includes its calibration: write once, then hold.
+
+    Ignoring the active calibration flips it between the correction and zero
+    on every cycle, and each flip moves the valve motor.
+    """
+    await _setup_offset_heating(hass, config_entry, living_area)
+    written = _emulate_calibrated_trv(hass, raw=22.0)
+    await set_desired_preset(hass, entity_id_for("climate", config_entry.entry_id))
+    for _ in range(6):
+        await refresh(hass, config_entry)
+    assert written == [-5.0]
+
+
+@pytest.mark.parametrize(("room", "expected"), [("17.4", []), ("17.6", [-4.4])])
+async def test_offset_mode_ignores_small_drift(
+    hass: HomeAssistant,
+    config_entry: MockConfigEntry,
+    living_area: str,
+    entity_id_for: Callable[[str, str], str],
+    room: str,
+    expected: list[float],
+) -> None:
+    """Drift under half a degree is not worth a radio write and a valve move."""
+    await _setup_offset_heating(hass, config_entry, living_area)
+    written = _emulate_calibrated_trv(hass, raw=22.0, offset=-5.0)
+    hass.states.async_set(AREA_TEMP_SENSOR, room)
+    await set_desired_preset(hass, entity_id_for("climate", config_entry.entry_id))
+    await refresh(hass, config_entry)
+    assert written == expected
+
+
+async def test_offset_mode_rate_limits_and_waits_for_a_fresh_reading(
+    hass: HomeAssistant,
+    config_entry: MockConfigEntry,
+    living_area: str,
+    entity_id_for: Callable[[str, str], str],
+) -> None:
+    """A second correction needs both the interval and a new TRV reading.
+
+    Correcting again from the pre-write reading would add the same error a
+    second time and wind the calibration up to its limit.
+    """
+    coordinator = await _setup_offset_heating(hass, config_entry, living_area)
+    written = _emulate_calibrated_trv(hass, raw=22.0, echo=False)
+    await set_desired_preset(hass, entity_id_for("climate", config_entry.entry_id))
+    await refresh(hass, config_entry)
+    assert written == [-5.0]
+
+    # Interval over, but the TRV still shows the pre-write 22.0.
+    expire_offset_interval(coordinator, TRV_ENTITY)
+    await refresh(hass, config_entry)
+    assert written == [-5.0]
+
+    # The radiator warmed the TRV by 2 degrees: raw 24.0, calibrated 19.0.
+    state = hass.states.get(TRV_ENTITY)
+    hass.states.async_set(
+        TRV_ENTITY, state.state, {**state.attributes, "current_temperature": 19.0}
+    )
+    await refresh(hass, config_entry)
+    assert written == [-5.0, -7.0]
+
+
+@pytest.mark.parametrize("mode", ["offset", "target"])
+async def test_leaving_mpc_reopens_the_valve_when_heating(
+    hass: HomeAssistant,
+    config_entry: MockConfigEntry,
+    living_area: str,
+    entity_id_for: Callable[[str, str], str],
+    mode: str,
+) -> None:
+    """MPC's last valve opening must not cap the TRV in the other modes."""
+    coordinator = await setup_trv_with_number(
+        hass, config_entry, living_area, trv_attrs=_TRV_ATTRS
+    )
+    await _add_closing_number(hass, "0")
+    set_value = async_mock_service(hass, "number", "set_value")
+    hass.states.async_set(AREA_TEMP_SENSOR, "25.0")
+    cid = config_entry.entry_id
+    await select_calibration_mode(hass, cid, "mpc")
+    await set_desired_preset(hass, entity_id_for("climate", cid))
+    await refresh(hass, config_entry)
+    set_value.clear()
+
+    # Still idle after the switch: leave the valve shut.
+    await select_calibration_mode(hass, cid, mode)
+    await refresh(hass, config_entry)
+    assert not set_value
+
+    hass.states.async_set(AREA_TEMP_SENSOR, "17.0")
+    await refresh(hass, config_entry)
+    assert [(c.data[ATTR_ENTITY_ID], c.data["value"]) for c in set_value] == [
+        (VALVE_NUMBER, 100.0),
+        (CLOSING_NUMBER, 100.0),
+    ]
+    assert coordinator.valve_position(TRV_ENTITY) is None
+
+
+async def test_valve_limit_is_left_alone_without_mpc(
+    hass: HomeAssistant,
+    config_entry: MockConfigEntry,
+    living_area: str,
+    entity_id_for: Callable[[str, str], str],
+) -> None:
+    """A valve MPC never drove may hold a limit the user set on purpose."""
+    await setup_trv_with_number(
+        hass, config_entry, living_area, number_value="60", trv_attrs=_TRV_ATTRS
+    )
+    set_value = async_mock_service(hass, "number", "set_value")
+    hass.states.async_set(AREA_TEMP_SENSOR, "17.0")
+    await set_desired_preset(hass, entity_id_for("climate", config_entry.entry_id))
+    await refresh(hass, config_entry)
+    assert not set_value
 
 
 async def test_persisted_state_restored_on_load(

@@ -15,8 +15,10 @@ mode** select chooses how Climate Orchestrator handles that:
   inherits the TRV's sensor bias. The recommended starting point.
 
 - **`offset`.** Climate Orchestrator writes the TRV's `local_temperature_calibration`
-  with `(room sensor − TRV's own reading)`, so the TRV's internal loop regulates
-  to the **room** temperature instead of the air next to the radiator.
+  with `active calibration + (room sensor − TRV's own reading)`, so the TRV's
+  internal loop regulates to the **room** temperature instead of the air next to
+  the radiator. To save the TRV battery, it writes only when the correction moves
+  by 0.5 °C or more, and at most once every 5 minutes.
 
 - **`mpc` (Model Predictive Control).** Climate Orchestrator learns each room and drives
   the valve opening directly:
@@ -46,6 +48,15 @@ discovery hints are configurable in the options dialog for other brands),
     The hardware-specific TRV valve/offset writes are not yet validated on real
     devices. Validate on your hardware before trusting it on the radiators —
     `target` is the safe baseline.
+
+When you change from `mpc` to a different mode, Climate Orchestrator sets the valve
+opening back to 100% the next time the room needs heat. The TRV then controls its
+own valve again. When you change from `offset` to a different mode, it sets the
+calibration back to 0.
+
+In `mpc` mode, a TRV with a `valve_closing_degree` number (SONOFF TRVZB) gets both
+limits: opening `X` and closing `100 − X`. Do not set these two numbers by hand in
+this mode.
 
 For the full maths behind MPC, see the [MPC deep dive](../internals/mpc.md).
 

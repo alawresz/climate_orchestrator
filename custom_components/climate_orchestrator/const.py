@@ -225,6 +225,12 @@ AC_SETPOINT_MIN_CHANGE: Final = 0.5
 AC_SETPOINT_MIN_INTERVAL_SECONDS: Final = 180.0
 AC_SETPOINT_KEEPALIVE_SECONDS: Final = 900.0
 
+# TRV calibration write throttling. Each write costs a radio wake-up and usually
+# a valve motor move, so a smaller drift is not worth the battery. The interval
+# must outlast the TRV's report delay (about a minute on battery Zigbee).
+OFFSET_MIN_CHANGE: Final = 0.5
+OFFSET_MIN_INTERVAL_SECONDS: Final = 300.0
+
 # Adaptive comfort: max cool-edge shift (°C), the onset bias (°C) relative to
 # the cool edge, the smoothing "response" (°C of outdoor excess for ~63% of the
 # cap), and the running-mean-outdoor time constant (seconds) for the

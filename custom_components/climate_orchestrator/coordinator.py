@@ -46,7 +46,6 @@ from .const import (
     ADAPTIVE_BIAS_KI,
     CALIBRATION_MPC,
     CALIBRATION_OFFSET,
-    CALIBRATION_TARGET,
     CONF_AC_DRAIN_SENSOR,
     CONF_ACS,
     CONF_CALIBRATION_HINTS,
@@ -63,6 +62,8 @@ from .const import (
     FORECAST_FAILURE_SECONDS,
     MPC_POOR_FIT_RATIO,
     MPC_POOR_FIT_SECONDS,
+    OFFSET_MIN_CHANGE,
+    OFFSET_MIN_INTERVAL_SECONDS,
     RUNTIME_WINDOW_SECONDS,
     STARTUP_GRACE_SECONDS,
     UPDATE_INTERVAL_SECONDS,
@@ -88,6 +89,7 @@ from .devices.profiles import profile_for_entity
 from .devices.reconcile import reconcile
 from .devices.trv import (
     LOCAL_CALIBRATION_HINTS,
+    VALVE_CLOSING_HINTS,
     VALVE_OPENING_HINTS,
     find_related_number,
     local_offset,
@@ -98,6 +100,7 @@ from .models import (
     AcSetpoint,
     Band,
     DeviceReading,
+    OffsetWrite,
     RuntimeSample,
     SmartClimateData,
     Status,
@@ -172,6 +175,12 @@ class DeviceRuntime:
 
     commanded_at: float | None = None
     """Monotonic time of the last climate write (manual-override detection)."""
+
+    calibrated: bool = False
+    """Whether offset mode owns the TRV's calibration (reset it on leaving)."""
+
+    offset_write: OffsetWrite | None = None
+    """Last calibration write in offset mode, for write throttling."""
 
     ac_bias_integral: float = 0.0
     """Integral accumulator for the self-tuning AC setpoint bias."""
@@ -753,20 +762,85 @@ class SmartClimateCoordinator(DataUpdateCoordinator[SmartClimateData]):
         ctx: CycleContext,
         adapter: ClimateAdapter,
     ) -> list[Coroutine[Any, Any, None]]:
-        """Extra MPC/offset writes for a TRV (dispatch by calibration mode).
+        """Extra valve/offset writes for a TRV (dispatch by calibration mode).
 
         While heating, MPC drives the valve opening and offset mode corrects
         the local calibration. When *not* heating in MPC mode the valve is
         driven fully shut — otherwise it would linger at its last commanded
         opening (a common cause of a TRV that "stays open" and keeps heating).
         """
+        mode = ctx.settings.calibration_mode
+        writes: list[Coroutine[Any, Any, None]] = []
+        if mode == CALIBRATION_OFFSET:
+            self._runtime(entity_id).calibrated = True
+        else:
+            writes = self._reset_offset_writes(entity_id)
         if decision.demand is not Demand.HEAT:
-            return self._idle_valve_writes(entity_id, ctx)
-        if ctx.settings.calibration_mode == CALIBRATION_MPC:
-            return self._mpc_valve_writes(entity_id, reading.area_temperature, ctx)
-        if ctx.settings.calibration_mode == CALIBRATION_OFFSET:
-            return self._offset_writes(entity_id, reading.area_temperature, adapter)
-        return []
+            return writes + self._idle_valve_writes(entity_id, ctx)
+        if mode == CALIBRATION_MPC:
+            return writes + self._mpc_valve_writes(
+                entity_id, reading.area_temperature, ctx
+            )
+        writes += self._release_valve_writes(entity_id)
+        if mode == CALIBRATION_OFFSET:
+            writes += self._offset_writes(entity_id, reading.area_temperature, adapter)
+        return writes
+
+    def _reset_offset_writes(self, entity_id: str) -> list[Coroutine[Any, Any, None]]:
+        """Clear the calibration that offset mode left on the TRV.
+
+        It was correct only for the radiator temperature at that moment. Left
+        in place, a cold TRV can read 30 degrees and refuse to heat.
+        """
+        runtime = self._runtime(entity_id)
+        if not runtime.calibrated:
+            return []
+        number = find_related_number(
+            self.hass, entity_id, self._calibration_hints_for(entity_id)
+        )
+        return [] if number is None else [self._reset_offset(runtime, number)]
+
+    async def _reset_offset(self, runtime: DeviceRuntime, number: str) -> None:
+        await self._write_number_if_changed(number, 0.0)
+        runtime.calibrated = False
+        runtime.offset_write = None
+
+    async def _write_valve(self, entity_id: str, number: str, pct: float) -> None:
+        """Hold the valve at ``pct``, whatever the TRV's own loop wants.
+
+        The TRVZB moves between two limits: ``opening`` when its loop calls for
+        heat and ``100 - closing`` when it does not. Set only the first, and
+        with closing at 0 the valve is fully open at a commanded 0%.
+        """
+        await self._write_number_if_changed(number, pct)
+        closing = find_related_number(self.hass, entity_id, VALVE_CLOSING_HINTS)
+        if closing is not None:
+            await self._write_number_if_changed(closing, 100.0 - pct)
+
+    def _release_valve_writes(self, entity_id: str) -> list[Coroutine[Any, Any, None]]:
+        """Reopen a valve that MPC left throttled, so the TRV can heat again.
+
+        Only while heating: on a TRV that treats the number as a direct
+        position, reopening an idle valve would heat the room.
+        """
+        runtime = self._runtime(entity_id)
+        if runtime.mpc is None and runtime.valve is None:
+            return []
+        number = find_related_number(
+            self.hass, entity_id, self._valve_hints_for(entity_id)
+        )
+        if number is None:
+            return []
+        return [self._release_valve(entity_id, runtime, number)]
+
+    async def _release_valve(
+        self, entity_id: str, runtime: DeviceRuntime, number: str
+    ) -> None:
+        await self._write_number_if_changed(number, 100.0)
+        closing = find_related_number(self.hass, entity_id, VALVE_CLOSING_HINTS)
+        if closing is not None:
+            await self._write_number_if_changed(closing, 100.0)
+        runtime.valve = None
 
     def _idle_valve_writes(
         self, entity_id: str, ctx: CycleContext
@@ -780,7 +854,7 @@ class SmartClimateCoordinator(DataUpdateCoordinator[SmartClimateData]):
         if number is None:
             return []
         self._runtime(entity_id).valve = 0.0
-        return [self._write_number_if_changed(number, 0.0)]
+        return [self._write_valve(entity_id, number, 0.0)]
 
     def _mpc_valve_writes(
         self, entity_id: str, area_temp: float | None, ctx: CycleContext
@@ -837,10 +911,13 @@ class SmartClimateCoordinator(DataUpdateCoordinator[SmartClimateData]):
                 dt=ctx.dt_min,
             )
 
-        pct = await self.hass.async_add_executor_job(_observe_and_optimize)
+        # The numbers take whole percents. A fraction reads back truncated and
+        # is then written again on every cycle.
+        raw_pct = await self.hass.async_add_executor_job(_observe_and_optimize)
+        pct = float(round(raw_pct))
         runtime.valve = pct / 100.0
         self._evaluate_mpc_fit(entity_id, controller)
-        await self._write_number_if_changed(number, pct)
+        await self._write_valve(entity_id, number, pct)
 
     @callback
     def _evaluate_mpc_fit(self, entity_id: str, controller: MpcController) -> None:
@@ -881,10 +958,32 @@ class SmartClimateCoordinator(DataUpdateCoordinator[SmartClimateData]):
             self.hass, entity_id, self._calibration_hints_for(entity_id)
         )
         calibration_issue(self.hass, entity_id, "offset", missing=number is None)
-        offset = local_offset(area_temp, adapter.read().current_temp)
-        if number is None or offset is None:
+        runtime = self._runtime(entity_id)
+        reported = adapter.read().current_temp
+        active = float_state(self.hass, number) or 0.0
+        offset = local_offset(area_temp, reported, active)
+        if number is None or offset is None or abs(offset - active) < OFFSET_MIN_CHANGE:
             return []
-        return [self._write_number_if_changed(number, offset)]
+        # An unchanged reading predates the last write. A correction from it
+        # would add the same error again and run away to the limit.
+        if (last := runtime.offset_write) is not None and (
+            reported == last.reported
+            or time.monotonic() - last.written_at < OFFSET_MIN_INTERVAL_SECONDS
+        ):
+            return []
+        return [self._write_offset(runtime, number, offset, reported)]
+
+    async def _write_offset(
+        self,
+        runtime: DeviceRuntime,
+        number: str,
+        offset: float,
+        reported: float | None,
+    ) -> None:
+        await self._write_number(number, offset)
+        runtime.offset_write = OffsetWrite(
+            reported=reported, written_at=time.monotonic()
+        )
 
     @callback
     def _compute_status(self, data: SmartClimateData) -> Status:
@@ -1235,13 +1334,12 @@ class SmartClimateCoordinator(DataUpdateCoordinator[SmartClimateData]):
             (entity_id, adapter.apply(command))
         ]
         if kind is DeviceKind.HEATER:
-            if ctx.settings.calibration_mode != CALIBRATION_TARGET:
-                writes += [
-                    (entity_id, coro)
-                    for coro in self._calibration_writes(
-                        entity_id, decision, reading, ctx, adapter
-                    )
-                ]
+            writes += [
+                (entity_id, coro)
+                for coro in self._calibration_writes(
+                    entity_id, decision, reading, ctx, adapter
+                )
+            ]
             if ctx.settings.calibration_mode != CALIBRATION_MPC:
                 # Not driving the model this cycle — its poor-fit assessment no
                 # longer applies, so drop any streak/repair (it's re-evaluated
@@ -1467,6 +1565,12 @@ class SmartClimateCoordinator(DataUpdateCoordinator[SmartClimateData]):
         if self._maintenance_running:
             return True
         self._maintenance_running = True
+        # MPC sets the valve again on the next cycle. No other mode does.
+        restore = (
+            {}
+            if self.current_settings().calibration_mode == CALIBRATION_MPC
+            else {number: float_state(self.hass, number) for number in valves}
+        )
         try:
             for opening in (100.0, 0.0):
                 await asyncio.gather(
@@ -1477,8 +1581,14 @@ class SmartClimateCoordinator(DataUpdateCoordinator[SmartClimateData]):
             self._last_maintenance = time.time()
             await self._stores.save_state_now()
         finally:
+            await asyncio.gather(
+                *(
+                    self._write_number(number, 100.0 if opening is None else opening)
+                    for number, opening in restore.items()
+                ),
+                return_exceptions=True,
+            )
             self._maintenance_running = False
-            # Restore normal valve positions on the next cycle.
             await self.async_request_refresh()
         return True
 

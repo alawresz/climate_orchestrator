@@ -94,6 +94,14 @@ class AcSetpoint:
 
 
 @dataclass(frozen=True, slots=True)
+class OffsetWrite:
+    """The TRV reading a calibration was computed from, and when it was written."""
+
+    reported: float | None
+    written_at: float
+
+
+@dataclass(frozen=True, slots=True)
 class RuntimeSample:
     """One (monotonic time, was-running) sample for the cycle/runtime counters."""
 

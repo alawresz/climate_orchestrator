@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
 import time
 from typing import Any
 
@@ -25,6 +26,7 @@ from custom_components.climate_orchestrator.const import (
     DEFAULT_PRESET,
     DOMAIN,
     FORECAST_FAILURE_SECONDS,
+    OFFSET_MIN_INTERVAL_SECONDS,
     STARTUP_GRACE_SECONDS,
 )
 from custom_components.climate_orchestrator.coordinator import (
@@ -206,6 +208,16 @@ def expire_persist_limiter(coordinator: SmartClimateCoordinator) -> None:
 def settle_command(coordinator: SmartClimateCoordinator, entity_id: str) -> None:
     """Let the device's report delay pass, so a change now reads as a human."""
     runtime(coordinator, entity_id).commanded_at = None
+
+
+def expire_offset_interval(coordinator: SmartClimateCoordinator, trv_id: str) -> None:
+    """Make the TRV's last calibration write old enough to allow another."""
+    device = runtime(coordinator, trv_id)
+    assert device.offset_write is not None
+    device.offset_write = replace(
+        device.offset_write,
+        written_at=time.monotonic() - OFFSET_MIN_INTERVAL_SECONDS,
+    )
 
 
 def maintenance_clock(coordinator: SmartClimateCoordinator) -> float | None:
