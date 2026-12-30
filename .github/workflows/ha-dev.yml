@@ -9,7 +9,7 @@ name: HA compatibility
 #   service calls), so upstream breaking changes are caught here weeks before
 #   they ship to users.
 # - floor: the test suite against the oldest supported HA (hacs.json's
-#   `homeassistant` floor) on Python 3.13 — the claim that old installs can
+#   `homeassistant` floor): the claim that old installs can
 #   run current releases is only honest if something tests it.
 on:
   schedule:
@@ -98,31 +98,25 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Install uv (with Python 3.13, the source-compat floor)
+      - name: Install uv (with Python 3.14, the source-compat floor)
         uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
-          python-version: "3.13"
-      - name: pytest against HA 2025.2 (the hacs.json floor)
-        # The lockfile targets current HA (requires-python >=3.14), so this
-        # builds an ephemeral unlocked env instead: PHACC 0.13.215 is the last
-        # build pinned to HA 2025.2.x and brings the whole matching test
-        # stack; the rest mirrors the dev group's non-PHACC test deps.
-        #
-        # The syrupy snapshot tests are excluded: PHACC pins syrupy==4.8.0,
-        # which can't read snapshots written by the locked syrupy 5.x (the
-        # default snapshot directory moved). They pin pure control math that
-        # doesn't vary with the HA version — regular CI covers them.
+          python-version: "3.14"
+      - name: pytest against HA 2026.3 (the hacs.json floor)
+        # The lockfile targets current HA, so this builds an ephemeral unlocked
+        # env instead: PHACC 0.13.320 is the last build pinned to HA 2026.3.x
+        # and brings the whole matching test stack; the rest mirrors the dev
+        # group's non-PHACC test deps.
         env:
           HYPOTHESIS_PROFILE: ci
         run: >-
-          uv run --no-project --python 3.13
-          --with "pytest-homeassistant-custom-component==0.13.215"
+          uv run --no-project --python 3.14
+          --with "pytest-homeassistant-custom-component==0.13.320"
           --with "scipy>=1.11"
           --with "hypothesis>=6.0"
           --with "pytest-randomly>=3.15"
           --with "pytest-timeout>=2.3"
           pytest --timeout=120
-          --ignore=tests/unit/test_snapshot_regression.py
       - name: File a tracking issue on failure
         if: failure()
         env:

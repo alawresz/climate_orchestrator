@@ -15,20 +15,10 @@ import logging
 import time
 from typing import TYPE_CHECKING, Any
 
+from homeassistant.exceptions import UnsupportedStorageVersionError
 from homeassistant.helpers.storage import Store
 
 from .const import DOMAIN
-
-try:
-    from homeassistant.exceptions import UnsupportedStorageVersionError
-except ImportError:  # pragma: no cover - only runs on HA < 2026.3 (floor canary)
-    # HA < 2026.3 has no downgrade signal: Store hands a newer-major payload
-    # to ``_async_migrate_func`` instead, and our hook discards unknown
-    # majors itself — so this fallback is never raised; it only keeps the
-    # except clause in ``load`` valid on older installs.
-    class UnsupportedStorageVersionError(Exception):  # type: ignore[no-redef]
-        """Downgrade marker for Home Assistant releases before 2026.3."""
-
 
 if TYPE_CHECKING:
     from collections.abc import Callable

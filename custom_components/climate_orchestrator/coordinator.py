@@ -403,7 +403,7 @@ class SmartClimateCoordinator(DataUpdateCoordinator[SmartClimateData]):
                     continue
                 try:
                     self._runtime(trv_id).mpc = controller_cls.from_dict(payload)
-                except (KeyError, TypeError, ValueError):
+                except KeyError, TypeError, ValueError:
                     # A corrupt entry costs that TRV its learned state (it
                     # re-learns in hours) — never the whole integration setup.
                     _LOGGER.warning(

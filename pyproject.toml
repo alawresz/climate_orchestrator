@@ -58,9 +58,9 @@ docs = [
 ]
 
 [tool.ruff]
-# Source still targets py313 (oldest HA install we aim to run on), even though
-# the dev env itself runs 3.14 — see requires-python above.
-target-version = "py313"
+# The Python of the oldest supported HA (hacs.json). Nothing checks it at install
+# time, so a newer target ships code that the oldest HA cannot import.
+target-version = "py314"
 line-length = 88
 src = ["custom_components", "tests"]
 
@@ -154,7 +154,7 @@ force-sort-within-sections = true
 
 [tool.mypy]
 # Must match the dev env's HA: mypy parses homeassistant's installed sources,
-# which use 3.14-only syntax. The py313 source-compat floor is enforced by
+# which use 3.14-only syntax. The source-compat floor is enforced by
 # ruff's target-version instead (ruff never parses site-packages).
 python_version = "3.14"
 strict = true

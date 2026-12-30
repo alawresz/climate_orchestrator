@@ -64,3 +64,18 @@ CI canary running the suite against a pinned 2025.2 environment.
   **not** in `requires-python`.
 - Raising the floor (e.g. to adopt a newer HA API) means: bump `hacs.json`,
   bump the ruff target if the Python minimum moves, and repin the canary.
+
+## Update (2026-12): the HA floor is 2026.3
+
+This replaces the 2025.2 floor and the `py313` target above, and the 2025.2 floor
+in [ADR-0003](0003-area-sensor-resolution.md) and
+[ADR-0005](0005-store-schema-versioning.md).
+
+- **Overlapping control cycles.** Before HA 2025.11,
+  `DataUpdateCoordinator.async_refresh` takes no lock. Two cycles can run at the
+  same time, and each one writes the same valve or calibration value. Each extra
+  write costs TRV battery.
+- **One Python version.** HA 2026.3 is the first release that requires Python
+  3.14, so the source target and the dev interpreter are now the same.
+- **Downgrade signal.** `UnsupportedStorageVersionError` exists from HA 2026.3, so
+  the import fallback in `persistence.py` is gone.

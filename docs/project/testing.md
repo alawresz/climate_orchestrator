@@ -88,9 +88,7 @@ A `codecov.yml` splits coverage into components (control / devices / sensing /
 shell) for visibility; the hard 97% gate stays in pytest. The few lines left
 uncovered are deliberate: defensive guards unreachable through the public
 surface (e.g. the target-mode branch of `_calibration_writes`, which its only
-caller already filters out) and the `UnsupportedStorageVersionError` import
-fallback, which only executes on HA < 2026.3 and is exercised by the floor
-canary rather than the gated run (excluded via `pragma: no cover`).
+caller already filters out).
 
 ## Mutation testing (mutmut)
 

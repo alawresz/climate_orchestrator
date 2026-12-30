@@ -43,17 +43,17 @@ things:
   lockfile instead of keeping resolution forks for old interpreters (pinned to
   ancient, CVE-laden HA releases). mypy's `python_version` matches it because
   mypy parses the installed `homeassistant` sources.
-- **`ruff target-version` (currently `py313`)** — the source-compatibility
+- **`ruff target-version` (currently `py314`)**: the source-compatibility
   floor: the oldest Python an HA install we support might run. Since nothing
   enforces a version at install time, ruff is the only guard that the code
   stays *loadable* there.
 
-This split is why `from __future__ import annotations` stays in every module:
+This split is why `from __future__ import annotations` is in every module:
 the `TC` ruleset moves type-only imports into `if TYPE_CHECKING:` blocks, and
 on pre-3.14 interpreters (eager annotation evaluation, no PEP 649) those
-annotations would otherwise `NameError` at import. The future imports become
-droppable only when the minimum supported HA guarantees Python 3.14 and
-`target-version` is bumped to match.
+annotations would otherwise `NameError` at import. The minimum supported HA now
+guarantees Python 3.14, so the imports are no longer necessary. They can go in a
+separate change, together with ruff's `FA` rules.
 
 ## ruff ruleset rationale
 
@@ -154,12 +154,9 @@ with a comment naming the commit it recovered at:
   the supported HA range: the test suite **plus mypy** against HA's latest
   *pre-release* (uv `--prerelease=allow` upgrade over the locked venv — type
   errors often surface upstream breakage before tests do), and the test suite
-  against the **oldest supported HA** (hacs.json's floor, currently 2025.2,
-  via the matching PHACC pin in an unlocked Python 3.13 env) — the claimed
-  floor is only honest while something tests it. The floor run excludes the
-  syrupy snapshot tests: their on-disk format tracks the locked syrupy (5.x),
-  which the old PHACC's syrupy 4.x can't read, and the math they pin doesn't
-  vary with HA. Scheduled, so neither gates PRs; a red floor run means either
+  against the **oldest supported HA** (hacs.json's floor, currently 2026.3,
+  via the matching PHACC pin in an unlocked env): the claimed
+  floor is only honest while something tests it. Scheduled, so neither gates PRs; a red floor run means either
   a compat fix or raising the floor.
 
 Three further automation workflows round things out. A weekly
