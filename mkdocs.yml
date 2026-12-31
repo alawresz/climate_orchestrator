@@ -1,7 +1,7 @@
 site_name: Climate Orchestrator
 site_description: >-
-  Whole-home climate orchestration for Home Assistant — one thermostat
-  coordinating every TRV and AC from real room sensors.
+  One thermostat for the whole house. Controls every TRV and AC in Home
+  Assistant from the sensors in each room.
 site_url: https://alawresz.github.io/climate_orchestrator/
 repo_url: https://github.com/alawresz/climate_orchestrator
 repo_name: alawresz/climate_orchestrator
@@ -141,3 +141,4 @@ nav:
       - "ADR-0005: Store schema versioning": decisions/0005-store-schema-versioning.md
       - "ADR-0006: Version & packaging gates": decisions/0006-version-and-packaging-gates.md
       - "ADR-0007: GitHub App release": decisions/0007-github-app-release.md
+      - "ADR-0011: Per-area climate entities": decisions/0011-per-area-climate-entities.md

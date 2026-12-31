@@ -2,108 +2,82 @@
 
 ## The Status sensor
 
-The whole-home **Status** diagnostic sensor is the first place to look:
+Look at the **Status** sensor on the hub device first:
 
-- **`initializing`** — the post-restart warm-up. Sensors and devices are still
-  coming back; some repairs are deliberately held back during this window.
-- **`ok`** — everything has a reading and every managed device is reachable.
-- **`degraded`** — a managed device is unavailable or no temperature source can
-  be found. Any offline devices are listed in the sensor's
-  `unavailable_devices` attribute.
+- **`initializing`:** Home Assistant restarted, and not all sensors and devices are back
+  yet. Some repair notices wait until this is over.
+- **`ok`:** there is a temperature reading, and all managed devices are available.
+- **`degraded`:** a managed device is unavailable, or no temperature source is found. The
+  `unavailable_devices` attribute lists the devices.
 
 !!! tip
 
-    See [Services & automations](../guides/services-automations.md) for a ready-made
-    automation that notifies you when the status turns `degraded`.
+    [Services & automations](../guides/services-automations.md#automation-recipes) has an
+    automation that tells you when the status changes to `degraded`.
 
 ## Activity log
 
-To trace *why* a TRV or AC started, stopped, or paused, open the **Activity**
-card on the Climate Orchestrator device page (or on the managed TRV/AC itself)
-and click an entry (such as *{device} action* or *HVAC action reason*). **What
-happened** shows the originating user, automation, or sensor — including room
-temperature changes and window or condensate-drain pauses after their grace
-delay.
+To find out why a TRV or AC started, stopped or paused, open the **Activity** card on
+the Climate Orchestrator device page, or on the TRV or AC. Click an entry, for example
+*{device} action*. **What happened** shows the user, automation or sensor that caused
+it.
 
-Changes driven by a periodic keepalive tick or a boost timer expiring have no
-external trigger, so Home Assistant records no cause for them; check *HVAC
-action reason* or enable debug logging below if you need more detail.
+A change from the regular 60-second cycle or from the end of a boost has no cause there.
+For these, look at *HVAC action reason* or turn on [debug logging](#enable-debug-logging).
 
 ## Repairs
 
-A notice is raised (and auto-cleared) for silent misconfigurations:
+A repair notice appears for the problems below. It goes away when the problem is solved.
 
-- a TRV in `mpc`/`offset` mode whose `valve_opening_degree` /
-  `local_temperature_calibration` number can't be found (falls back to `target`);
-- **Adaptive cooling comfort** enabled with no outdoor sensor;
-- **Forecast preconditioning** enabled with no weather entity;
-- **Forecast preconditioning** enabled with a weather entity whose hourly
-  forecast has been unavailable for hours (the fetch keeps failing or returns
-  nothing) — the feature is silently inert until it recovers;
-- **AC heating assist** enabled while no available air conditioner can heat —
-  either none is selected, or the selected unit offers no `heat` mode, so the
-  assist demand is computed and then discarded;
-- **Dew point guard** enabled with an air conditioner configured but none that
-  offers a `dry` mode (a radiator-only home never sees this — there's nothing
-  to dehumidify through);
-- **AC ignores open windows** enabled with no air conditioner configured, so the
-  exemption has nothing to apply to;
-- **AC drain protection** on with a configured condensate drain / tank-full
-  sensor that's missing or unavailable — protection fails open (cooling is never
-  cut by a sensor it can't read), so it's silently inactive until the sensor
-  reports again;
-- an area sensor that has gone stale (stopped reporting past the staleness
-  timeout);
-- an inverted comfort band (cool setpoint below the heat setpoint, leaving no
-  neutral zone);
-- a TRV in `mpc` mode whose thermal model has fit its room poorly for over a
-  day — usually a weather-compensated radiator (district heating, outdoor-reset
-  boiler) whose output the model's constant `gain` can't track; the notice
-  suggests `offset` mode and clears once the model fits again;
-- no usable temperature source for any managed device.
+**A feature is on, but something that it needs is missing:**
 
-The capability checks above only consider *available* air conditioners — an AC
-that's merely offline has unknown modes, so it isn't mistaken for one that
-can't heat or dry.
+- **Adaptive cooling comfort** without an outdoor sensor.
+- **Forecast preconditioning** without a weather entity, or with one that has given no
+  hourly forecast for hours.
+- **AC heating assist** without an AC that has a `heat` mode.
+- **Dew point guard** with ACs, but none with a `dry` mode.
+- **AC ignores open windows** without an AC.
+- **AC drain protection** with a drain sensor that is missing or unavailable. The AC then
+  runs without this protection.
 
-The last two (stale sensor, no temperature source) are transient right after a
-Home Assistant restart, so while the **Status** sensor reads `initializing`
-they're held back — they only surface once the warm-up window has elapsed and
-the gap is therefore real.
+An AC that is offline does not cause the `heat` and `dry` notices, because its modes are
+not known.
 
-A separate notice appears if the control cycle itself fails several times in
-a row — devices stop receiving fresh commands while readings continue — and
-clears on the next successful cycle.
+**A sensor or a setting has a problem:**
 
-A per-device **command-ignored** notice catches the opposite failure mode: the
-service calls *succeed*, but the device's state never reflects the commanded
-HVAC mode for five minutes straight — it's silently ignoring them, so its room
-isn't actually being controlled. Typical culprits: a child/temperature lock
-engaged on the device, a weak Zigbee/radio link, a dying battery, or its
-integration no longer talking to the hardware. The notice clears as soon as
-the device applies a command (and isn't raised for *loudly* failing devices —
-those are covered above — or unavailable ones, which the **Status** sensor
-reports).
+- An area sensor has not reported for longer than the **Sensor staleness timeout**.
+- No temperature source is available for any device.
+- The cool setpoint is below the heat setpoint.
 
-Learned state (MPC models, the adaptive bias, the running-mean outdoor
-temperature, and the per-device demand latch) is persisted, so a restart resumes
-where it left off.
+After a restart, the first two wait until the **Status** sensor is no longer
+`initializing`.
+
+**A TRV cannot use its calibration mode:**
+
+- The `valve_opening_degree` or `local_temperature_calibration` number of a TRV in `mpc`
+  or `offset` mode is not found. The TRV uses `target` mode until it is.
+- The MPC model of a TRV has fit its room badly for more than a day. The usual cause is a
+  [weather-compensated system](limitations.md). Use `offset` mode for this TRV.
+
+**Commands do not work:**
+
+- The control cycle failed several times in a row. The devices get no new commands.
+- A device accepts commands but has not changed to the commanded mode for 5 minutes. Look
+  for a child lock, a weak radio signal, an empty battery, or a problem in the integration
+  of the device.
 
 ## Download diagnostics
 
-**Download Diagnostics** from the device page (⋮ → *Download diagnostics*) for a
-full JSON dump: merged config, resolved settings, the latest sensor snapshot,
-per-device decisions and reasons, learned MPC parameters, and the adaptive
-state.
+On the device page, open ⋮ and select *Download diagnostics*. The JSON file has the
+configuration, the settings, the last sensor readings, the decision and reason for each
+device, and the learned state.
 
 ## Enable debug logging
 
-For a per-cycle trace of what the orchestrator is doing (and why) — sensor
-snapshots, per-device decisions, command writes, MPC learning, forecast
-fetches — turn on debug logging for the integration. Either at runtime via
-**Settings → Devices & Services → Climate Orchestrator → ⋮ → Enable debug
-logging** (downloads the captured log when disabled again), or persistently in
-`configuration.yaml`:
+The debug log shows the readings, decisions and commands of each cycle. To turn it on, go
+to **Settings → Devices & Services → Climate Orchestrator → ⋮ → Enable debug logging**.
+When you turn it off again, Home Assistant downloads the log. To keep it on after a
+restart, add this to `configuration.yaml`:
 
 ```yaml
 logger:
@@ -111,45 +85,35 @@ logger:
     custom_components.climate_orchestrator: debug
 ```
 
-When reporting an issue, a debug log covering a few control cycles plus the
-diagnostics JSON (above) is usually everything needed to reproduce it.
+When you report an issue, attach the diagnostics JSON and a debug log of a few minutes.
 
 ## FAQ
 
 **My TRV's valve number isn't found (a repair says the calibration number is
 missing).**
-MPC and offset modes discover a TRV's `number` entities by name hints, which
-default to Zigbee2MQTT naming (`valve_opening_degree` /
-`local_temperature_calibration`). If your TRV brand names them differently, add
-its naming (comma-separated) to the **TRV valve-opening** / **local-calibration
-number name hints** fields in the integration's Configure dialog. Until then,
-the device safely falls back to `target` mode. See
-[First setup](../getting-started/first-setup.md).
+The MPC and offset modes look for the names that Zigbee2MQTT uses
+(`valve_opening_degree` and `local_temperature_calibration`). If your TRV uses other
+names, add them to the **name hints** fields in the Configure dialog. See
+[First setup](../getting-started/first-setup.md#advanced-trv-discovery-hints).
 
 **A room is being controlled against the home average instead of its own
 sensor.**
-The device's HA area has no temperature sensor assigned (or it has gone stale).
-Assign one under **Settings → Areas → *Related sensors***, or check the stale
-sensor's battery/connection. You can also raise the **Sensor staleness timeout**
-number if your sensors legitimately report slowly.
+The area of the device has no temperature sensor, or the sensor is stale. Assign one
+under **Settings → Areas → *Related sensors***, or check the battery and the connection
+of the sensor. If your sensors report rarely, increase the **Sensor staleness timeout**.
 
 **Adaptive cooling comfort / outdoor gating does nothing.**
-Both need an outdoor temperature sensor configured in the integration options —
-a repair notice points this out when one of the features is on without it.
+Both need an outdoor temperature sensor in the integration options.
 
 **Forecast preconditioning does nothing.**
-It needs the **MPC calibration mode** *and* a weather entity that provides an
-hourly forecast. Without the weather entity a repair notice asks you to add one
-(or turn the feature off).
+It needs the **MPC calibration mode** *and* a weather entity with an hourly forecast.
 
 **The thermostat shows a different temperature than my sensor.**
-While **Comfort index targeting** is on, the climate entity's current
-temperature is the humidity-adjusted feels-like value; the raw dry-bulb reading
-is kept in the `dry_bulb_temperature` attribute.
+While **Comfort index targeting** is on, the thermostat shows the feels-like
+temperature. The plain reading is in the `dry_bulb_temperature` attribute.
 
 **MPC mode isn't doing anything yet.**
-Expected right after install or a learning reset — it needs a few hours of
-heating to fit a room's model (see [known limitations](limitations.md)). Watch
-the *MPC learning status* sensors move from `learning` to `ready`.
+After the installation or a learning reset, MPC needs a few hours of heating to learn the
+room. The *MPC learning status* sensor changes from `learning` to `ready`.
 
 Next: [Known limitations](limitations.md)

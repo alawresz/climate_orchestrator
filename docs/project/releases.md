@@ -1,12 +1,11 @@
 # Releases
 
-Versioning is automated with **python-semantic-release** (PSR) driven by
-Conventional Commits. The git tag is the source of truth; the only stamped
-file is `custom_components/climate_orchestrator/manifest.json`
-(`version_variables`) — what HA and HACS actually read. `pyproject.toml`
-keeps a frozen `0.0.0` placeholder on purpose: `uv.lock` records the (virtual)
-project's version, so stamping pyproject on every release would invalidate
-the lockfile and fail CI's `uv lock --check` until someone re-ran `uv lock`.
+**python-semantic-release** (PSR) calculates the version from the Conventional Commits. The
+git tag is the source of truth. PSR writes the version only to
+`custom_components/climate_orchestrator/manifest.json`, which Home Assistant and HACS read.
+
+The version in `pyproject.toml` must stay `0.0.0`. `uv.lock` contains that version, so a
+change in each release would make `uv lock --check` fail in CI.
 
 ```mermaid
 flowchart LR
@@ -24,66 +23,44 @@ flowchart LR
 - `fix:` → patch
 - `feat:` → minor
 - `feat!:` / `BREAKING CHANGE:` → major
-- Non-conventional commits (e.g. `chore:`, `docs:`) don't trigger a release.
+- Other types (for example `chore:` or `docs:`) do not start a release.
 
 ## Branch-based prereleases
 
-Prereleases are **branch-based** (PSR's native model — it releases from the
-branch it runs on). `[tool.semantic_release.branches]` marks `main` as stable
-and any `feat/*` or `fix/*` branch as prerelease (`prerelease_token = "rc"`):
+PSR releases from the branch on which it runs (`[tool.semantic_release.branches]`):
 
-- **Push to a `feat/*` / `fix/*` branch** (after CI is green) → an
-  `X.Y.Z-rc.N` **prerelease**. Testers enable *Show beta versions* on the
-  integration in HACS to install it.
-- **Merge that branch into `main`** → the stable `X.Y.Z` release HACS serves
-  by default.
+- **A push to a `feat/*` or `fix/*` branch** makes an `X.Y.Z-rc.N` **prerelease** when CI is
+  green. To install it, testers turn on *Show beta versions* in HACS.
+- **A merge into `main`** makes the stable `X.Y.Z` release.
 
-Two consequences of feature-branch prereleases: PSR commits the version bump +
-tag *onto the feature branch* (the `[skip ci]` in the commit message stops a
-re-trigger loop), and the **version is PEP 440** (`rcN`), so the branch name
-can't appear in it. One-time bootstrap: the then-current commit was tagged
-`v0.11.0` so PSR continues from that baseline rather than recomputing from
-zero.
+For a prerelease, PSR also commits the version and the tag to the feature branch. The
+`[skip ci]` in the commit message prevents a loop.
 
 ## The release workflow
 
-A single workflow, **`release.yml`**, handles both stable and prerelease. It is
-triggered by a *successful* CI run of a **push** event on `main`, `feat/**`,
-or `fix/**` (`workflow_run`), so a red commit is never tagged — and a
-same-repo pull-request CI run (whose jobs are skipped as duplicates of the
-push run) can never trigger a release before the push run's tests finish. It
-checks out whichever branch CI ran on and runs PSR, which:
+**`release.yml`** makes both types of release. It starts after a *successful* CI run for a
+**push** to `main`, `feat/**` or `fix/**` (`workflow_run`). A CI run for a pull request does
+not start it, because the jobs in that run can be skipped. PSR then does these steps:
 
-1. reads the branch config to decide stable vs prerelease,
-2. bumps `manifest.json`,
-3. updates `CHANGELOG.md` (changelog update mode — appends new entries rather
-   than regenerating the file),
-4. runs `build_command` to produce `dist/climate_orchestrator.zip` (the
-   integration directory's contents, manifest at the zip root),
-5. commits (`chore(release): … [skip ci]`), tags, and
-6. publishes the GitHub Release with the zip attached
-   (`[tool.semantic_release.publish]`).
+1. It reads the branch configuration to select a stable release or a prerelease.
+2. It writes the version to `manifest.json`.
+3. It adds the new entries to `CHANGELOG.md`.
+4. It runs `build_command`, which makes `dist/climate_orchestrator.zip` with the manifest at
+   the root.
+5. It commits (`chore(release): … [skip ci]`) and tags.
+6. It publishes the GitHub Release with the zip (`[tool.semantic_release.publish]`).
 
-The workflow then re-downloads the published asset and verifies the two
-things HACS depends on — `manifest.json` at the zip root, with a `version`
-matching the tag — so a packaging regression fails the release loudly instead
-of surfacing as a broken install.
+The workflow then downloads the zip again. The release fails if `manifest.json` is not at the
+root or if its `version` is not the same as the tag.
 
 ## Provenance and HACS consumption
 
-- `actions/attest-build-provenance` records verifiable build provenance for
-  the zip; verify with
-  `gh attestation verify climate_orchestrator.zip -R <repo>`. The Sigstore
-  bundle is also attached to the release as
-  `climate_orchestrator.zip.intoto.jsonl`, so the provenance is visible to
-  scanners (OpenSSF Scorecard's Signed-Releases check) and verifiable offline
-  (`cosign verify-blob --bundle`).
-- HACS installs that exact asset: `hacs.json` sets `zip_release` plus
-  `filename`, so HACS downloads the published `climate_orchestrator.zip` from
-  the GitHub Release rather than cloning the repository tree.
+- `actions/attest-build-provenance` records how the zip was built. To check it, run
+  `gh attestation verify climate_orchestrator.zip -R <repo>`. The Sigstore bundle
+  `climate_orchestrator.zip.intoto.jsonl` is also in the release, for the OpenSSF Scorecard
+  and for offline checks (`cosign verify-blob --bundle`).
+- HACS installs the same zip, because `hacs.json` sets `zip_release` and `filename`.
 
-Supply-chain hardening around the release job (SHA-pinned actions, zizmor, the
-`head_repository == github.repository` guard) is covered in
-[Tooling](tooling.md#supply-chain-notes).
+For the security of the release job, see [Tooling](tooling.md#supply-chain-notes).
 
-Next: [Contributing](contributing.md) — dev setup and project conventions.
+Next: [Contributing](contributing.md)

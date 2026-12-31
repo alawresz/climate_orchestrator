@@ -5,57 +5,45 @@
 
 ## Context
 
-A whole-home orchestrator needs, for each managed climate device, the *room's*
-temperature and humidity — not the device's own internal sensor (a TRV's sensor
-sits on the hot radiator). Something has to associate "this valve" with "that
-room sensor."
+For each device, the integration needs the temperature and humidity of the *room*. The sensor
+in the device is not sufficient, because the sensor in a TRV is next to the hot radiator.
 
-The obvious approach, and what most multi-device integrations do, is to make
-the user enumerate the mapping in the config/options flow: pick a valve, pick
-its temperature sensor, repeat. For a house full of TRVs that is a long, fragile
-form that drifts out of date whenever the user renames or replaces a sensor.
+Most integrations ask the user to select a sensor for each valve. In a house with many TRVs,
+this is a long form, and it becomes wrong when the user renames or replaces a sensor.
 
-Home Assistant already has the abstraction for "things in a room": **areas**,
-and since HA 2025.2 an area carries a first-class `temperature_entity_id` and
-`humidity_entity_id` (Settings → Areas → *Related sensors*).
+Home Assistant already has **areas**. Since HA 2025.2, an area has a `temperature_entity_id` and
+a `humidity_entity_id` (**Settings → Areas → *Related sensors***).
 
 ## Decision
 
-Do not ask the user to map sensors at all. Each managed device resolves to the
-temperature/humidity sensor **configured on its Home Assistant area**
-(`sensing/registry.py` reads `area.temperature_entity_id` /
-`humidity_entity_id`); the home-wide average is taken over the distinct area
-sensors actually in use. A device with no area, or an area with no sensor,
-degrades gracefully (it falls back to the home average, and a repair notice
-flags a total absence of any temperature source).
+Do not ask the user for sensors. Each device uses the sensors **of its Home Assistant area**
+(`sensing/registry.py`). The home average uses all these area sensors. A device without an area,
+or in an area without a sensor, uses the home average. If there is no temperature source at all,
+a repair notice appears.
 
-The cost of this choice is a hard floor: it requires **Home Assistant 2025.2**,
-the release that added `area.temperature_entity_id`. That floor is recorded in
-`hacs.json` (`"homeassistant": "2025.2.0"`) and guarded by the floor CI canary.
+This needs **Home Assistant 2025.2** or newer, the release that added
+`area.temperature_entity_id`. The minimum is in `hacs.json` (`"homeassistant": "2025.2.0"`), and
+a CI workflow tests it.
 
 ## Options Considered
 
 ### Option A: Explicit per-device sensor mapping in the config flow
 
 **Pros:** no HA version floor; works on any HA.
-**Cons:** long, fragile setup; duplicates information HA already models;
-silently rots when entities are renamed/replaced.
+**Cons:** a long setup; the same information is in Home Assistant already; it becomes wrong when
+an entity is renamed or replaced.
 
 ### Option B: Area-registry resolution (chosen)
 
-**Pros:** near-zero configuration; reuses the user's existing area setup; one
-source of truth for "what's in this room"; renames/replacements are picked up
-automatically; the home average falls out naturally.
-**Cons:** requires HA 2025.2; a device must be assigned to an area, and the area
-must have a related sensor (both surfaced via repairs/Status when missing).
+**Pros:** almost no configuration; it uses the areas that the user already has; it follows renamed
+and replaced sensors automatically; the home average uses the same sensors.
+**Cons:** requires HA 2025.2; the device needs an area, and the area needs a sensor.
 
 ## Consequences
 
-- **Easier:** setup is "select your valves and ACs," nothing more; the mapping
-  maintains itself.
-- **Harder/constraint:** the project cannot support HA older than 2025.2, by
-  design. Static import audits against older HA wheels are not enough — this is
-  a *runtime attribute* floor, which is why the floor canary runs the suite
-  against the pinned 2025.2 environment rather than just type-checking.
+- **Easier:** the user selects only the valves and the ACs.
+- **Constraint:** versions before HA 2025.2 cannot work. The attribute is missing only at
+  runtime, so a type check does not find the problem. The CI workflow thus runs the tests with
+  HA 2025.2.
 - **Related:** window/door detection resolves the same way (binary sensors in
   the device's area), entity- or device-level.

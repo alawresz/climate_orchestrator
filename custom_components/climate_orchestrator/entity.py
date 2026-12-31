@@ -1,17 +1,29 @@
-"""Shared base entity for Climate Orchestrator."""
+"""Shared base entity and device-info helpers for Climate Orchestrator."""
 
 from __future__ import annotations
 
+from typing import Any, cast
+
 from homeassistant.core import callback
+from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
-from .const import DEFAULT_TITLE, DOMAIN, MANUFACTURER, MODEL
+from .const import AREA_MODEL, DEFAULT_TITLE, DOMAIN, MANUFACTURER, MODEL
 from .coordinator import SmartClimateCoordinator
+
+# HA 2026.x deprecated ``via_device`` on DeviceInfo in favour of ``via_device_id``;
+# keep the legacy key for the HA 2026.3 floor (hacs.json).
+_SUPPORTS_VIA_DEVICE_ID = "via_device_id" in DeviceInfo.__annotations__
+# Newer HA 2026 releases prepend the device's area name automatically when
+# generating entity IDs (``EntityNamePart.AREA``), so including ``area_name``
+# in the device name would double-prefix entities
+# (``living_room_living_room_thermostat``).
+_AUTO_AREA_PREFIX = hasattr(er, "EntityNamePart")
 
 
 def hub_device_info(entry_id: str) -> DeviceInfo:
-    """Return the single whole-home hub device all entities belong to."""
+    """Return the whole-home hub device."""
     return DeviceInfo(
         identifiers={(DOMAIN, entry_id)},
         name=DEFAULT_TITLE,
@@ -20,8 +32,36 @@ def hub_device_info(entry_id: str) -> DeviceInfo:
     )
 
 
+def area_device_identifier(entry_id: str, area_id: str) -> str:
+    """Return the device-registry identifier string for an area child device."""
+    return f"{entry_id}_area_{area_id}"
+
+
+def area_device_info(
+    entry_id: str,
+    area_id: str,
+    area_name: str,
+    *,
+    hub_device_id: str | None = None,
+) -> DeviceInfo:
+    """Return the per-area child device (linked to the hub)."""
+    info = DeviceInfo(
+        identifiers={(DOMAIN, area_device_identifier(entry_id, area_id))},
+        name="Thermostat" if _AUTO_AREA_PREFIX else f"{area_name} Thermostat",
+        manufacturer=MANUFACTURER,
+        model=AREA_MODEL,
+        suggested_area=area_name,
+    )
+    if _SUPPORTS_VIA_DEVICE_ID:
+        if hub_device_id is not None:
+            info["via_device_id"] = hub_device_id
+    else:
+        cast("dict[str, Any]", info)["via_device"] = (DOMAIN, entry_id)
+    return info
+
+
 class SmartClimateBaseEntity(CoordinatorEntity[SmartClimateCoordinator]):
-    """Base entity binding all platforms to the single whole-home hub device."""
+    """Base entity binding all platforms to the whole-home hub device."""
 
     _attr_has_entity_name = True
 

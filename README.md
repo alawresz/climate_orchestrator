@@ -9,34 +9,32 @@
 [![Marketplace](https://img.shields.io/badge/Marketplace-Custom-41BDF5.svg)](https://www.home-assistant.io/integrations/marketplace/)
 [![Ruff](https://img.shields.io/endpoint?url=https://raw.githubusercontent.com/astral-sh/ruff/main/assets/badge/v2.json)](https://github.com/astral-sh/ruff)
 
-One thermostat for the whole house. Instead of controlling each radiator valve
-and air conditioner separately, you set a comfortable temperature range once and
-Climate Orchestrator drives every device to keep each room inside it — heating cold
-rooms, cooling hot ones, and preventing the two from fighting.
+One thermostat for the whole house. You set one temperature range. Climate
+Orchestrator then controls every radiator valve and air conditioner to keep each
+room in that range, and it does not let heating and cooling run against each other.
 
-Each device follows the temperature sensor in its *own* Home Assistant area while
-also watching the whole-home average, so one hot room can call in the AC even
-when the rest of the house is fine. It controls off a humidity-adjusted
-"feels-like" temperature, backs off for open windows and mild outdoor weather,
-protects against frost, and — where radiator valves support it — can learn each
-room's thermal behaviour to heat it more precisely over time.
+Each device follows the temperature sensor in its own Home Assistant area and the
+whole-home average. A hot room can thus start its AC when the rest of the house is
+cool. Control uses a "feels-like" temperature that includes humidity. It stops for
+open windows and mild weather, and it protects against frost. If a radiator valve
+supports it, the integration can also learn how the room heats up and control the
+valve opening directly.
 
-You control it through a single `climate.climate_orchestrator` entity plus a set of live
-toggles and numbers; there's no YAML to write.
+You control the house with `climate.climate_orchestrator`. By default, each room also
+gets its own thermostat entity. All settings are entities or fields in the UI. There
+is no YAML configuration.
 
-## 📚 Documentation
+## Documentation
 
-**Full documentation lives at
-[alawresz.github.io/climate_orchestrator](https://alawresz.github.io/climate_orchestrator/):**
+<a href="https://alawresz.github.io/climate_orchestrator/"><img src="https://img.shields.io/badge/Read_the_docs-268BBC?style=for-the-badge&logo=materialformkdocs&logoColor=white" alt="Read the docs" height="40"></a>
 
-- **[Getting started](https://alawresz.github.io/climate_orchestrator/latest/getting-started/introduction/)** —
-  installation and the first-setup walkthrough.
-- **[Guides & Reference](https://alawresz.github.io/climate_orchestrator/latest/guides/how-it-controls/)** —
-  how the control works, every entity and setting, services, automations, and
+- [Getting started](https://alawresz.github.io/climate_orchestrator/latest/getting-started/introduction/):
+  features, installation and first setup.
+- [Guides and reference](https://alawresz.github.io/climate_orchestrator/latest/guides/how-it-controls/):
+  how the control works, all entities and settings, services, automations and
   [troubleshooting](https://alawresz.github.io/climate_orchestrator/latest/reference/troubleshooting/).
-- **[Internals & Project](https://alawresz.github.io/climate_orchestrator/latest/internals/architecture/)** —
-  architecture, the control model and MPC maths, persistence, testing,
-  tooling/CI, and the release process.
+- [Internals and project](https://alawresz.github.io/climate_orchestrator/latest/internals/architecture/):
+  architecture, control model, MPC maths, tests, CI and releases.
 
 ## Installation
 
@@ -49,60 +47,54 @@ Via the [Marketplace](https://www.home-assistant.io/integrations/marketplace/)
    newer, and HACS on older versions. The Marketplace needs a GitHub connection
    to add this repository.
 2. Install **Climate Orchestrator**. With HACS, also restart Home Assistant.
-3. **Settings → Devices & Services → Add Integration → Climate Orchestrator**,
-   then pick your TRV and AC `climate` entities.
+3. Go to **Settings → Devices & Services → Add Integration → Climate Orchestrator**
+   and select your TRV and AC `climate` entities.
 
-Devices should be assigned to Home Assistant **areas** that have a temperature
-(and ideally humidity) sensor configured (Settings → Areas → *Related
-sensors*). Full steps, manual installation, upgrading, and removal:
-[Installation](https://alawresz.github.io/climate_orchestrator/latest/getting-started/installation/)
-· [First setup](https://alawresz.github.io/climate_orchestrator/latest/getting-started/first-setup/).
+Assign each device to a Home Assistant **area**. Each area needs a temperature sensor
+under **Settings → Areas → *Related sensors***. A humidity sensor is optional. For
+manual installation, upgrades and removal, see
+[Installation](https://alawresz.github.io/climate_orchestrator/latest/getting-started/installation/).
+For each field in the setup form, see
+[First setup](https://alawresz.github.io/climate_orchestrator/latest/getting-started/first-setup/).
 
-## Highlights
+## Features
 
-- **One control surface** — a single climate entity with a heating edge and a
-  cooling edge drives all your TRVs and ACs, with a neutral band so the two
-  never fight.
-- **Area-matched sensing** — each device follows its own room's sensor; an
-  asymmetric trigger engages on *room OR home average* and releases only when
-  both are satisfied.
-- **Feels-like control** — a humidity-adjusted comfort index, with a dew-point
-  guard that can run the AC's dry mode.
-- **Self-tuning AC drive** and **learning MPC valve control** (opt-in), with
-  forecast preconditioning that pre-heats ahead of a cold spell.
-- **Layered guards** — window-open (with grace delay), frost protection,
-  outdoor-temperature gating, per-area comfort offsets, and AC drain protection
-  that stops a tank-style AC before its condensate tank overflows.
-- **Lives with you, not against you** — pick which presets to offer, **boost**
-  for a timed extra push, and a manual-override takeover that stands back from
-  any device you adjust by hand instead of fighting the change.
-- **Observable & resilient** — per-device diagnostics, a tri-state status
-  sensor, Repairs notices for silent misconfigurations (including devices that
-  quietly ignore commands), bus events with self-clearing notifications,
-  stale-sensor detection, and graceful degradation when devices drop offline.
+- **One master thermostat, plus one per room.** The master holds the heating and
+  cooling range and the presets. A room thermostat makes that room warmer or cooler,
+  turns it off, or boosts it.
+- **Room sensors.** A device starts when its room *or* the home average is out of
+  range. It stops when both are back in range.
+- **Feels-like control.** Humidity is part of the temperature that control uses. A
+  dew-point guard can run the AC in dry mode.
+- **AC setpoint bias that tunes itself**, and optional **MPC valve control** that
+  learns each room. MPC can use the weather forecast to heat a room before a cold spell.
+- **Guards** for open windows, frost, mild weather and a full AC condensate tank.
+- **Manual changes are respected.** If you adjust a device by hand, the integration
+  leaves it alone for a set time.
+- **Diagnostics.** You get the reason for each action, repair notices for
+  configuration problems, bus events, and detection of stale sensors and of devices
+  that ignore commands.
 
 ## Development
 
-Standalone `uv` project: `uv sync --dev`, then `uv run pytest` / `uv run mypy` /
-`uv run ruff check .`. Docs preview: `uv run --group docs mkdocs serve`.
-Conventions, testing strategy, and the release process live in the docs'
-[Project chapters](https://alawresz.github.io/climate_orchestrator/latest/project/contributing/);
-the architecture and control maths in the Internals chapters. Versioning is automated
-with [python-semantic-release](https://python-semantic-release.readthedocs.io/)
-from [Conventional Commits](https://www.conventionalcommits.org/); every change
-ships code, tests, and docs together.
+Run `uv sync --dev`, then `uv run pytest`, `uv run mypy` and `uv run ruff check .`.
+To preview the docs, run `uv run --group docs mkdocs serve`. Conventions, tests and
+the release process are in
+[Contributing](https://alawresz.github.io/climate_orchestrator/latest/project/contributing/).
+[python-semantic-release](https://python-semantic-release.readthedocs.io/) sets the
+version from [Conventional Commits](https://www.conventionalcommits.org/).
 
 ## Project status
 
-The integration is feature-complete against the documented design and heavily
-unit- and integration-tested. The hardware-specific TRV valve/offset writes are
-**not yet validated on real devices**, so `target` calibration mode is the safe
-baseline. As with any early-stage thermostat replacement, keep an independent
-fallback for heating/cooling until it has proven itself in your setup. Issues
-and PRs welcome — a debug log plus the diagnostics JSON makes reports
-actionable (see
+All planned features are in place and have unit and integration tests. The TRV valve
+and offset writes are **not yet validated on real devices**, so use the default
+`target` calibration mode first. Keep an independent way to heat and cool your home
+until the integration has proven itself in your setup.
+
+Issues and PRs are welcome. Attach a debug log and the diagnostics JSON to a bug report
+(see
 [Troubleshooting](https://alawresz.github.io/climate_orchestrator/latest/reference/troubleshooting/)).
 
 ## License
 
-Released under the [MIT License](./LICENSE).
+[MIT](./LICENSE)

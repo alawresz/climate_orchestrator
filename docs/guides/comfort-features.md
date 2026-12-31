@@ -1,16 +1,13 @@
 # Comfort features
 
-Beyond the core control loop, a handful of features shape *where* the band sits:
-presets, a manual band, per-area offsets, and two opt-in features that adapt the
-band to the weather.
+These features change where the heating and cooling band is: presets, boost, a manual
+band, room offsets, and two optional features that use the weather.
 
 ## Presets and their edges
 
-Each preset (Home / Away / Sleep) is a pair of setpoints — a heat edge and a
-cool edge. Selecting a preset on the thermostat applies its two edges; editing
-the active preset's number moves the live setpoint at once. Heating runs below
-the heat setpoint, cooling above the cool setpoint, nothing between. Each edge
-is editable within 7–35 °C.
+Each preset (Home, Away, Sleep) is a heat setpoint and a cool setpoint. Heating runs
+below the heat setpoint and cooling runs above the cool setpoint. You can set each one
+from 7 to 35 °C.
 
 | Preset         | Heat setpoint | Cool setpoint |
 | -------------- | :-----------: | :-----------: |
@@ -18,63 +15,75 @@ is editable within 7–35 °C.
 | Home (default) |    20.5 °C    |    24.5 °C    |
 | Sleep          |    19.5 °C    |    23.5 °C    |
 
-The preset edges live as `number` entities on the hub device (e.g. *Preset Home
-heat setpoint*), so automations can edit them too.
+Each setpoint is a `number` entity on the hub device (for example *Preset Home heat
+setpoint*), so automations can change it too. A change to the active preset has effect
+immediately.
 
-Don't need them all? The **Presets** multi-select in the integration's
-Configure dialog narrows the offering: deselected presets disappear from the
-thermostat and their setpoint numbers aren't created (existing ones are cleaned
-up). The manual band is always available. If the *active* preset is
-deselected, the thermostat falls back to Home — or to manual when Home isn't
-selected either.
+To hide presets that you do not use, clear them in the **Presets** field of the
+Configure dialog. This also removes their number entities. If you clear the active
+preset, the thermostat changes to Home, or to the manual band if Home is not selected.
 
 ## Boost
 
-**Boost** (HA's standard boost preset) is a temporary override, not a band of
-its own: select it and the current preset's band gets its *demanded* edge
-pushed by **Boost offset** (default 2 °C) for **Boost duration** (default
-30 min), then the previous preset comes back automatically. The direction is
-fixed when you select it:
+**Boost** heats or cools harder for a limited time. It moves one edge of the current
+band by **Boost offset** (default 2 °C) for **Boost duration** (default 30 min). Then
+the previous preset comes back. Boost selects the direction when you start it:
 
-- heat-only setup → heat boost (heat edge up); cool-only → cool boost (cool
-  edge down);
-- heat/cool setup → whichever side of the band midpoint the home currently
-  sits on: a cold home gets a heat boost, a hot one a cool boost.
+- a heat-only setup gets more heat, and a cool-only setup gets more cooling;
+- a heat/cool setup gets more heat if the home is in the lower half of the band, and
+  more cooling if it is in the upper half.
 
-The big band error makes the MPC valves open wide and the AC drive hard — but
-it's still just a band, so every guard (window-open, frost, outdoor gating,
-per-area offsets) keeps working, and the adaptive cooling-comfort shift is
-suspended so it can't water the boost down. Selecting any preset or touching
-the setpoints ends the boost early; re-selecting Boost restarts the clock; a
-restart mid-boost resumes it with the original deadline. Deselecting the
-boost preset in the options while a boost is running ends it on the next
-reload, landing on the preset it would have reverted to.
+All guards and room offsets stay active during a boost. The adaptive cooling shift
+stops, because it would make the boost weaker.
+
+A boost ends early when you select another preset, change the setpoints, or remove the
+boost preset in the options. If you select Boost again, the time starts again. After a
+restart of Home Assistant, the boost continues to its original end time.
+
+**Boost in one room:** if Boost is selected in the options, each room thermostat has
+the presets **Follow master** and **Boost**. Boost on a room thermostat applies to that
+room only. It uses the same offset and duration, and then goes back to **Follow
+master**.
 
 ## The manual band
 
-You don't have to go through a preset: moving the setpoints directly on the
-`climate.climate_orchestrator` entity adjusts the live band. With both TRVs and
-an AC configured you get two setpoints (the band); with only one device kind, a
-single setpoint (heat-only or cool-only) — see
+You can also move the setpoints directly on `climate.climate_orchestrator`. With TRVs
+and an AC you get two setpoints. With only one kind of device you get one. See
 [How it controls](how-it-controls.md).
 
 ## Per-area band offsets
 
-One band still doesn't suit every room equally, so each managed area gets a
-**`<area>` band offset** number (default 0 °C, range −5 to 5):
+Each managed area has an **`<area>` band offset** (default 0 °C, from −5 to +5 °C):
 
-- a **positive** value shifts that area's whole band up — the room heats sooner
-  and stops cooling later, so it runs **warmer**;
-- a **negative** value runs it cooler.
+- a **positive** value makes the room **warmer**: it heats sooner and cools later;
+- a **negative** value makes it cooler.
 
-The offset biases only that area's own reading, never the home average, so
-nudging the bathroom warmer doesn't drag the rest of the house with it.
+The offset applies to the reading of that area only and never to the home average. A
+warmer bathroom thus does not change the other rooms.
+
+You can set the offset with its number entity, or with the room thermostat if **Expose
+per-room climate entities** is on (default).
+
+### Per-room thermostats
+
+When you change the target temperature on a room thermostat, the integration stores the
+difference from the master as the **band offset** of that room. It rounds the value to
+0.5 °C and limits it to ±5 °C. In a room with heating and cooling, if you move one
+setpoint, the other one moves by the same amount.
+
+The room stores a difference and not a fixed temperature. If you change the master from
+**Home** to **Sleep** or **Away**, all rooms follow, and a warmer room stays warmer.
+
+Turn a room thermostat **Off** to stop heating, cooling and dehumidification in an
+unused room, for example a guest bedroom. The reason sensor then shows
+`Paused — room off`. **Frost protection** stays active in that room. You cannot turn a
+room **On** while the master is off, because that would start the whole house.
 
 ## Relaxing the cooling when it's hot out (Adaptive cooling comfort)
 
-With **Adaptive cooling comfort** on (optional, off by default), the **cool setpoint, and
-only the cool setpoint**, relaxes upward once it's hotter outside than you'd cool
-for anyway. It tracks a slow running mean of the outdoor temperature:
+With **Adaptive cooling comfort** on (off by default), the cool setpoint moves up when
+it is hot outside. The heat setpoint never moves. The feature uses a slow running mean
+of the outdoor temperature and needs an outdoor sensor:
 
 ```
 onset      = cool setpoint + bias
@@ -82,52 +91,45 @@ excess     = max(0, running-mean-outdoor − onset)
 cool shift = max shift × (1 − exp(−excess / response))
 ```
 
-The cool edge stays at your preset until the running-mean outdoor passes the
-**onset**, then eases upward by a smooth, saturating amount — gently at first,
-ever more slowly, approaching but never reaching the **max shift** cap. The heat
-setpoint is never touched. Three numbers shape the curve: **max shift** (the cap),
-**onset bias** (how much hotter than the cool setpoint it must be before relaxing
-starts), and **response** (how gently it ramps).
+Nothing changes until the running mean is above the **onset**. Then the cool setpoint
+moves up, at first quickly and then more slowly, and never by more than the **max
+shift**. Three numbers set the curve:
 
-With a Home preset of 20.5/24.5 and the defaults (onset 25.5°):
+- **max shift:** the limit of the shift;
+- **onset bias:** how much warmer than the cool setpoint it must be outside before the
+  shift starts;
+- **response:** how slowly the shift grows.
 
-| Running-mean outdoor |  Cool setpoint   |
-| -------------------: | :--------------: |
-|                ≤ 22° | 24.5° (no shift) |
-|                  28° |      ~25.5°      |
-|                  33° |      ~26.1°      |
-|                  45° |      ~26.5°      |
+With a Home preset of 20.5/24.5 °C and the defaults (onset 25.5 °C):
 
-The adjusted cool edge is *always computed* (the **Adaptive cool setpoint**
-sensor previews it even when the toggle is off) but only *applied* when the toggle
-is on, which requires an outdoor sensor.
+| Running-mean outdoor |   Cool setpoint    |
+| -------------------: | :----------------: |
+|              ≤ 22 °C | 24.5 °C (no shift) |
+|                28 °C |      ~25.3 °C      |
+|                33 °C |      ~26.1 °C      |
+|                45 °C |      ~26.5 °C      |
 
 !!! tip
 
-    Watch the **Adaptive cool setpoint** sensor through a hot week before
-    enabling the toggle — it shows exactly what the feature would do, with no
-    effect on control.
+    The **Adaptive cool setpoint** sensor shows the shifted value also when the switch
+    is off. Watch it during a hot week before you turn the feature on.
 
 ## Pre-heating from the forecast (Forecast preconditioning)
 
-With **Forecast preconditioning** on (optional, off by default, **MPC calibration
-mode** only), a radiator can start warming a room *before* a cold spell arrives
-instead of only reacting once the room has already cooled. The MPC valve
-optimiser normally plans against the current outdoor temperature held flat; with
-this on, it instead plans against the configured **weather entity's** hourly
-forecast, interpolated onto the control step over the **Preconditioning
-look-ahead** — a tunable number (0.5–8 h, default 2 h). If the forecast shows it getting colder, the optimiser opens the
-valve more now to stay ahead of the loss.
+With **Forecast preconditioning** on (off by default), a radiator can start to heat a
+room before a cold spell arrives. It needs the **MPC calibration mode** and a weather
+entity with an hourly forecast.
 
-To keep comfort safe it only ever *raises* the valve: the commanded opening is the
-larger of the normal (react-to-now) result and the forecast-aware result, so the
-forecast can pre-heat but never under-heat the present. The forecast is refreshed
-about every 15 minutes; if the weather entity stops responding, a cached
-forecast older than ~3 hours is ignored rather than trusted (the optimiser
-falls back to planning against the current outdoor temperature). Needs a weather entity that provides an hourly forecast;
-without one, a repair notice points you to add it (or turn the feature off).
+Normally MPC plans with the current outdoor temperature. With this feature it plans
+with the hourly forecast for the next 0.5 to 8 h (**Preconditioning look-ahead**, default
+2 h). If it gets colder, MPC opens the valve more in advance.
 
-See [Hardware](hardware.md) for what MPC calibration mode actually does, and the
-[MPC deep dive](../internals/mpc.md) for the maths.
+The forecast can only open the valve *more*. MPC calculates the opening with and without
+the forecast and uses the larger value, so a warm forecast never makes a room cold now.
+The integration gets a new forecast about every 15 minutes and ignores a forecast that
+is older than 3 hours. If no weather entity is configured, a repair notice tells you.
+
+For the calibration modes, see [Hardware](hardware.md). For the maths, see the
+[MPC deep dive](../internals/mpc.md).
 
 Next: [Hardware](hardware.md)

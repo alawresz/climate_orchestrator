@@ -1,16 +1,11 @@
 # Persistence and restore
 
-Learned and latched state survives restarts; transient counters deliberately
-do not. Persistence is managed by `LearnedStateStores` (schema-versioned,
-flash-wear-aware, and bounded), with the payloads supplied by the
-coordinator.
+Learned state and settings stay after a restart. Short-term counters do not.
 
 ## Stores and what they hold
 
-`persistence.py`'s `LearnedStateStores` owns the entry's two versioned
-stores and their write discipline (rate limiting, payload dedupe,
-downgrade-safe loads); the coordinator supplies the payloads and maps
-restored data back onto runtime state. The stores hold:
+`LearnedStateStores` (`persistence.py`) has two versioned stores. The coordinator supplies
+the data and restores it at startup. The stores hold:
 
 - learned MPC parameters/observer state per device,
 - the latched per-device demand,
@@ -20,21 +15,20 @@ restored data back onto runtime state. The stores hold:
 - the last decimal reading per Aqara FP300 (see
   [Sensing](sensing.md#readings-with-the-decimals-cut-off)).
 
-All of it is restored on startup with safe priors. Beyond the store, every
-tunable persists via `RestoreNumber`/`RestoreEntity` and re-runs control on
-change, and the whole-home `climate` entity restores its mode, preset, and
-manual band across restarts (`RestoreEntity`) — a restart no longer silently
-turns the system off. An active [boost](../guides/comfort-features.md#boost)
-also resumes: its deadline, direction, and the preset to revert to ride along
-as restored attributes, so a restart mid-boost keeps the original end time.
+The entities restore the rest themselves (`RestoreNumber` and `RestoreEntity`):
 
-What is *not* persisted: the rolling runtime/cycle samples behind the
-per-device runtime and cycles-per-hour diagnostics are transient and reset on
-restart, the per-AC adaptive-bias accumulator's in-memory component re-learns
-in minutes, and a [manual-override
-takeover](../guides/how-it-controls.md#manual-override-takeover) deliberately
-does not survive a restart — its deadline lives on the monotonic clock, and
-after a restart reasserting the configured band is the safer default.
+- all numbers, switches and selects;
+- the mode, preset and manual band of the master;
+- the `room_enabled` flag of each room. It comes from the attribute and not from the state
+  of the entity. While the master is off, each room entity also shows `off`, so the state
+  would turn rooms off by mistake;
+- an active [boost](../guides/comfort-features.md#boost) with its original end time.
+
+These are *not* persisted:
+
+- the samples for the runtime and cycles-per-hour diagnostics;
+- a [manual override](../guides/how-it-controls.md#manual-override-takeover). After a
+  restart, the integration controls all devices again.
 
 ## The user's TRV numbers
 
@@ -59,49 +53,38 @@ value that is lost here cannot be learned again.
 
 ## Schema versioning
 
-The store subclass `_LearnedStateStore` (`persistence.py`) carries explicit
-schema-migration semantics. Everything persisted is re-learnable in hours, so
-the migration policy is deliberately blunt: a payload whose schema we don't
-positively recognise is discarded rather than risk a mis-read.
+The integration can learn this state again in some hours. `_LearnedStateStore`
+(`persistence.py`) thus discards data in a format that it does not know, and the setup
+never fails because of it:
 
-- **Same-major minor drift** reads forward-compatibly (loaders validate
-  field-by-field anyway).
-- **An unknown older major** is discarded by the migrate hook
-  (`_async_migrate_func` returns `{}` with a warning).
-- **A newer major** (the downgrade case) is discarded too. `Store` raises
-  `UnsupportedStorageVersionError` before any hook runs (caught in
-  `LearnedStateStores._load`).
-
-Learned state is always re-learnable, so no schema surprise can fail setup.
+- **Same major version, other minor version:** the data is read. The loaders check each
+  field.
+- **Older major version:** `_async_migrate_func` returns `{}` and logs a warning.
+- **Newer major version (after a downgrade):** `Store` raises
+  `UnsupportedStorageVersionError`, and `LearnedStateStores._load` discards the data.
 
 ## Flash-wear rate limiting
 
-Learned state (MPC history, the running-mean-outdoor EMA, bias integrals) moves
-continuously, so per-cycle delay-saves would mean a write every ~90 s forever
-on SD-card boxes. Instead, `_maybe_persist()` schedules a save at most every
-`_PERSIST_INTERVAL` (15 min) and only when the payload actually changed.
-Unload/shutdown flushes whatever the limiter was holding back.
+Learned state changes in every cycle. To protect SD cards, `_maybe_persist()` saves it at
+most every `_PERSIST_INTERVAL` (15 min), and only if it changed. A pending save is written
+at unload and shutdown.
 
 ## Background-task lifecycle
 
-Fire-and-forget work (debounced refreshes, store saves, auto valve maintenance)
-is spawned exclusively via the coordinator's `_background()` helper —
-`ConfigEntry.async_create_background_task` — so every task is tracked by the
-entry and cancelled on unload; nothing outlives the coordinator.
+The coordinator starts all background work (refreshes, saves, valve maintenance) with its
+`_background()` helper, which uses `ConfigEntry.async_create_background_task`. Home
+Assistant thus cancels these tasks at unload.
 
 ## Restore semantics and bounded runtime state
 
-Restored payloads are validated before use (see the
-[MPC numerical hardening summary](mpc.md#numerical-hardening-summary) for the
-per-controller checks), and runtime state is bounded:
+Restored data is checked before use (for MPC, see the
+[numerical hardening summary](mpc.md#numerical-hardening-summary)). Runtime state has
+limits:
 
-- **Store eviction of unmanaged entities:** store restore filters to
-  currently-managed entities — a removed device's keys would otherwise cycle
-  store→runtime→store forever.
-- **Window-timer pruning:** per-area window timers are pruned each cycle
-  against the live snapshot.
-- **Forecast cap:** the hourly forecast cache is capped
-  (`_FORECAST_MAX_HOURS`).
-- **Slope samples:** the slope sample deque has a hard `maxlen`.
+- **Removed devices:** the restore ignores devices that are not managed. Otherwise their
+  data would stay in the store forever.
+- **Window timers:** each cycle removes the timers of areas that no longer exist.
+- **Forecast:** at most `_FORECAST_MAX_HOURS` hours are kept.
+- **Slope samples:** the deque has a `maxlen`.
 
-Next: [Testing](../project/testing.md) — how all of this is verified.
+Next: [Testing](../project/testing.md)

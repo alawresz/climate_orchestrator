@@ -1,26 +1,24 @@
 # Sensing and aggregation
 
-Every control cycle starts from a sensor snapshot built by
-`sensing/registry.py: build_snapshot`. This page covers how each managed
-device's local readings are resolved, how the home-wide average is computed
-(and optionally overridden), and how stale sensors are kept out of control.
+Each control cycle starts with a snapshot of the sensors
+(`sensing/registry.py: build_snapshot`). This page explains which sensors a device uses, how
+the home average is calculated, and what happens to stale sensors.
 
 ## Area sensor resolution
 
-Home Assistant lets each **area** declare its own temperature and humidity
-sensor (Settings → Areas → *Related sensors*; stored on the area registry as
-`temperature_entity_id` / `humidity_entity_id`). That is the source of truth,
-rather than scanning entities by `device_class`:
+In Home Assistant, each **area** can have one temperature and one humidity sensor
+(**Settings → Areas → *Related sensors***). The area registry stores them as
+`temperature_entity_id` and `humidity_entity_id`. The integration uses only these and does
+not search for other sensors in the area:
 
-1. For each managed climate device, resolve its **area** (device area, else
-   entity area).
-2. Read the area's **configured** temperature/humidity sensor from the area
-   registry. That single entity *is* the area's local temperature/humidity — no
-   guessing or averaging of arbitrary `sensor` entities.
-3. If an area has **no configured sensor**, the device's local value **falls
-   back to the home-wide average** — not to the device's own internal reading.
-4. Sensors are re-resolved on area-registry updates, so changing an area's
-   sensor in the UI takes effect without reconfiguring the integration.
+1. `resolve_area_id` finds the **area** of each managed entity, or else the area of its
+   device.
+2. The snapshot reads the sensors of that area.
+3. If the area has **no sensor**, the device uses the **home average** and not its own
+   internal reading.
+
+Each cycle reads the area registry again, so a change of the area sensor has effect without
+a reload.
 
 ## Units
 
@@ -41,59 +39,37 @@ setpoint would be written again on every cycle.
 
 ## Home-wide average
 
-The **home average** = mean across all temperature (and, separately, humidity)
-sensors actually in use by the integration (i.e. the union of all matched area
-sensors), recomputed each cycle. It is exposed as read-only `sensor` entities
-(`sensor.climate_orchestrator_home_avg_temperature`,
-`..._home_avg_humidity`) for visibility and automations.
-
-Optionally area-weighted in a later phase; v1 uses a simple mean. The
-aggregation helpers (mean-or-none, slope) are pure functions in
-`sensing/aggregate.py`.
+The **home average** is the mean of all area sensors in use, one for temperature and one for
+humidity. Each cycle calculates it again. It is available as
+`sensor.climate_orchestrator_home_average_temperature` and `_home_average_humidity`. The
+helper functions are in `sensing/aggregate.py`.
 
 ### User override
 
-The config/options flow accepts optional whole-home average
-temperature/humidity sensors (`home_temperature_sensor` /
-`home_humidity_sensor`, e.g. covering rooms without managed devices). When set,
-the override replaces the computed mean everywhere downstream — engine
-home-side trigger, no-area-sensor fallback, AC bias room fallback, slope,
-feels-like display.
+The user can select other sensors for the home average (`home_temperature_sensor` and
+`home_humidity_sensor`). They replace the calculated mean everywhere. If such a sensor is
+unavailable, stale or has no valid number, the calculated mean is used.
 
-The override is read through the same resolve path as every other sensor, so
-the staleness guard applies; if it's unavailable, non-numeric, non-finite, or
-stale, the *computed* mean stands in (keeping status/repairs truthful and
-control alive).
+!!! note "NaN and inf"
 
-!!! note "NaN/inf hardening"
-
-    `nan`/`inf` parse as floats without raising, so every numeric read funnels
-    through `util.as_float`, which rejects them.
+    Python accepts `nan` and `inf` as floats without an error. All numeric values are thus
+    read with `util.as_float`, which rejects them.
 
 ### Provenance diagnostic
 
-Each reading's provenance is carried on the snapshot
-(`SmartClimateData.home_temp_source` / `home_humidity_source`:
-`computed` / `external` / `fallback`) and surfaced by the `home_avg_source`
-ENUM diagnostic sensor — `mixed` is the headline when the two readings differ,
-with per-reading detail in the attributes.
+The snapshot stores the source of each average (`home_temp_source` and
+`home_humidity_source`: `computed`, `external` or `fallback`). The `home_avg_source`
+diagnostic sensor shows it, or `mixed` if the two are different.
 
 ## Sensor staleness guard
 
-`build_snapshot` takes a `max_age_seconds` (from the `sensor_max_age` number,
-minutes; default 360 = 6 h, `0` disables) and an injectable `now`. An area
-sensor whose `last_reported` (falling back to `last_updated`) is older than the
-max age is treated as **missing**:
+A Zigbee sensor can stop reporting and still be "available". An area sensor that has not
+reported for longer than the `sensor_max_age` number (default 360 min, `0` turns this off)
+thus counts as **missing**. Its value is not used, its ID goes into
+`SmartClimateData.stale_sensors`, and the `stale_sensor` repair notice appears.
 
-- its value is dropped, so the home average and the device fall back exactly as
-  for an offline sensor, and
-- its id is collected into `SmartClimateData.stale_sensors`.
-
-This stops a frozen-but-"available" sensor (a common Zigbee failure) from
-silently driving control on a stale value. The set surfaces in diagnostics and
-raises the `stale_sensor` repair. Measuring from `last_reported` (not
-`last_changed`) means a legitimately stable temperature isn't mistaken for
-stale.
+The age comes from `last_reported` and not from `last_changed`. Otherwise a room with a
+constant temperature would look stale.
 
 ## Readings with the decimals cut off
 
@@ -110,9 +86,7 @@ Readings from all other sensors are used as they are. A sensor with steps of 0.5
 really is at 20.0 after 20.5. The model comes from the device registry, so a
 template or group helper on top of an FP300 does not get the correction.
 
-Availability degradation more broadly — offline devices, the home average over
-available sensors only, the `initializing`/`ok`/`degraded` status — is covered
-in [Device control](device-control.md#availability-and-graceful-degradation).
+For offline devices and the status sensor, see
+[Device control](device-control.md#availability-and-graceful-degradation).
 
-Next: [Control model](control-model.md) — the band, the trigger law, and the
-comfort index that consume these readings.
+Next: [Control model](control-model.md)

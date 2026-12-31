@@ -1,18 +1,14 @@
 # Adding hardware support
 
-Climate Orchestrator drives any standard Home Assistant `climate` entity out of
-the box. When a specific device needs different handling — a non-standard
-attribute, a capability it misreports, or differently-named valve/calibration
-numbers — that lives in a **device profile**, not in the adapter or coordinator.
-This page shows how to add one. See
-[ADR-0001](../decisions/0001-device-profiles.md) for why the seam exists.
+Climate Orchestrator supports every standard Home Assistant `climate` entity. If a device
+uses other attributes or other names for its numbers, add a **device profile**. The adapter
+and the coordinator do not change. For the reasons behind this design, see
+[ADR-0001](../decisions/0001-device-profiles.md).
 
 ## The model
 
-A [`DeviceProfile`][src] is a small, frozen value object describing how to talk
-to one class of device. Every field defaults to the standard climate contract,
-so a bare `DeviceProfile()` *is* the generic behaviour; a concrete profile sets
-only what differs:
+A [`DeviceProfile`][src] is a frozen dataclass. The defaults describe a standard `climate`
+entity, so a profile sets only the fields that are different:
 
 | Field               | Purpose                                           | Default                 |
 | ------------------- | ------------------------------------------------- | ----------------------- |
@@ -23,17 +19,15 @@ only what differs:
 | `calibration_hints` | Name fragments for the local-calibration `number` | `None` (use configured) |
 | `cuts_off_decimals` | Room sensor that at times drops the decimals      | `False`                 |
 
-Profiles are matched per entity by `(integration, manufacturer, model)`, read
-from the device registry. The first matcher that returns `True` wins; otherwise
-the device gets `GENERIC`. The matching and parsing are pure, so a profile is
-unit-testable without a running Home Assistant.
+The profile of an entity is found by `(integration, manufacturer, model)` from the device
+registry. The first matcher that returns `True` wins. If none does, the device gets
+`GENERIC`. You can test a profile without Home Assistant.
 
 ## Adding a profile
 
-Everything happens in `custom_components/climate_orchestrator/devices/profiles.py`.
+Edit `custom_components/climate_orchestrator/devices/profiles.py`:
 
-1. **Describe the device.** Add a `DeviceProfile`, overriding only the quirky
-   fields:
+1. **Describe the device.** Add a `DeviceProfile` with the fields that are different:
 
     ```python
     ACME_TRV = DeviceProfile(
@@ -45,8 +39,8 @@ Everything happens in `custom_components/climate_orchestrator/devices/profiles.p
     )
     ```
 
-2. **Match it.** Add a predicate over the lower-cased identity and register it
-   in `_PROFILES` (tried in order, first match wins):
+2. **Match it.** Add a function that checks the lower-case identity, and add it to
+   `_PROFILES`:
 
     ```python
     def _is_acme_trv(integration, manufacturer, model):
@@ -59,23 +53,17 @@ Everything happens in `custom_components/climate_orchestrator/devices/profiles.p
     )
     ```
 
-    Match on whatever is stable for the device. Model strings often carry across
-    Zigbee2MQTT and ZHA where the manufacturer string does not — the SONOFF
-    TRVZB matcher keys off the model alone for exactly this reason.
+    Zigbee2MQTT and ZHA often report the same model but a different manufacturer. The
+    SONOFF TRVZB matcher thus checks only the model.
 
-3. **Test it.** Add a pure case to `tests/unit/devices/test_profiles.py`
-   (resolution + any custom parsing) and, if it has a real device shape, an
-   entity-resolution case to `tests/ha/test_device_profiles.py`.
+3. **Test it.** Add a test to `tests/unit/devices/test_profiles.py`. If you have the
+   registry data of a real device, also add one to `tests/ha/test_device_profiles.py`.
 
-That's the whole change — no edits to `ClimateAdapter` or the coordinator.
+## What a profile cannot do yet
 
-## What is *not* a profile (yet)
-
-Profiles currently cover **reading** and **discovery**. Devices with **write**
-quirks — a setpoint that must be sent before the mode, a settle delay, a mode
-toggle to commit a calibration — are the deferred Phase 4 in
-[ADR-0001](../decisions/0001-device-profiles.md): a pure write-strategy hook
-on `DeviceProfile`, to be added the day a real device needs it rather than
-speculatively. If you have such a device, that's the place to extend.
+A profile changes how the integration **reads** a device and **finds** its numbers. It
+cannot change how the integration **writes**, for example the order of mode and setpoint, or
+a delay between them. This is phase 4 in [ADR-0001](../decisions/0001-device-profiles.md) and
+will be added when a real device needs it. If you have such a device, open an issue.
 
 [src]: https://github.com/alawresz/climate_orchestrator/blob/main/custom_components/climate_orchestrator/devices/profiles.py

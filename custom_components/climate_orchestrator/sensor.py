@@ -26,8 +26,9 @@ from homeassistant.const import PERCENTAGE, EntityCategory, UnitOfTemperature
 
 from .const import MPC_MIN_SAMPLES as MIN_SAMPLES
 from .control.comfort import effective_temperature
-from .entity import SmartClimateBaseEntity
+from .entity import SmartClimateBaseEntity, area_device_info
 from .models import HomeAvgSource, SmartClimateData, Status
+from .sensing.registry import resolve_area_id
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -54,6 +55,7 @@ _REASON_OPTIONS = [
     "window_open",
     "outdoor_gating",
     "manual_override",
+    "room_off",
     "drain_full",
     "unavailable",
     "no_data",
@@ -356,6 +358,15 @@ class SmartClimateMpcSensor(SmartClimateBaseEntity, SensorEntity):
         self._attr_unique_id = (
             f"{coordinator.entry.entry_id}_{trv_id}_mpc_learning_status"
         )
+        if coordinator.expose_area_climates and (
+            area_id := resolve_area_id(coordinator.hass, trv_id)
+        ):
+            self._attr_device_info = area_device_info(
+                coordinator.entry.entry_id,
+                area_id,
+                coordinator.area_name(area_id),
+                hub_device_id=coordinator.hub_device_id,
+            )
 
     @property
     def native_value(self) -> str:
@@ -404,6 +415,15 @@ class SmartClimateDeviceSensor(SmartClimateBaseEntity, SensorEntity):
         self._attr_unique_id = (
             f"{coordinator.entry.entry_id}_{entity_id}_{description.key}"
         )
+        if coordinator.expose_area_climates and (
+            area_id := resolve_area_id(coordinator.hass, entity_id)
+        ):
+            self._attr_device_info = area_device_info(
+                coordinator.entry.entry_id,
+                area_id,
+                coordinator.area_name(area_id),
+                hub_device_id=coordinator.hub_device_id,
+            )
 
     @property
     def native_value(self) -> float | str | None:

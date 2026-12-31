@@ -1,32 +1,29 @@
 # First setup
 
-Climate Orchestrator is configured entirely from the UI — one short form, no
-YAML. Only a single instance is allowed: one config entry drives one whole-home
-entity. This page walks through every field in the setup dialog (the same form
-appears later under **Configure** if you want to change anything).
+You configure Climate Orchestrator in one form in the UI. This page explains every
+field. To change a field later, open **Configure** on the integration, which shows the
+same form. You can add the integration only once per Home Assistant instance.
 
 ## Before you start: areas and sensors
 
-Sensors are matched automatically from each device's Home Assistant **area** —
-you never pick a sensor per device. For that to work:
+You do not select a sensor for each device. The integration uses the sensors of the
+device's Home Assistant **area**:
 
-1. Assign each TRV and AC to the area (room) it actually serves.
-2. On each of those areas, assign a temperature sensor (and ideally a humidity
-   sensor) under **Settings → Areas → *Related sensors***.
+1. Assign each TRV and AC to the area (room) that it heats or cools.
+2. On each of those areas, assign a temperature sensor under **Settings → Areas →
+   *Related sensors***. Add a humidity sensor if you have one.
 
-A device whose area has no temperature sensor isn't broken — it just falls back
-to being controlled against the whole-home average instead of its own room.
+If an area has no temperature sensor, its devices use the whole-home average.
 
 !!! tip
 
-    The humidity sensor is optional but worth adding: with it, control runs off
-    a humidity-adjusted "feels-like" temperature instead of the bare number (see
-    [How it controls](../guides/how-it-controls.md)).
+    With a humidity sensor, control uses a "feels-like" temperature instead of the
+    plain reading. See [How it controls](../guides/how-it-controls.md).
 
 ## The setup form
 
 Open **Settings → Devices & Services → Add Integration → "Climate
-Orchestrator"**. The form has these fields:
+Orchestrator"**.
 
 ### Devices (pick at least one)
 
@@ -35,30 +32,29 @@ Orchestrator"**. The form has these fields:
 | **Radiator valves (TRVs)** | The radiator-valve `climate` entities to orchestrate.  |
 | **Air conditioners**       | The air-conditioner `climate` entities to orchestrate. |
 
-You must select at least one TRV or AC — the form rejects an empty selection
-("Select at least one radiator valve or air conditioner."). The thermostat
-adapts to what you pick: TRVs only gives a heat-only thermostat, an AC only
-gives cool-only, and both together give the full heat/cool band.
+Select at least one TRV or AC. With TRVs only, you get a heat-only thermostat. With
+ACs only, you get a cool-only thermostat. With both, you get a heat setpoint and a cool
+setpoint.
 
 ### Optional sources
 
-| Field                                                                                | What it is                                                                                                                                                                                                   |
-| ------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| **Outdoor temperature sensor (optional)**                                            | A `sensor` with the temperature device class. Used for outdoor gating and adaptive cooling comfort.                                                                                                          |
-| **Weather entity (optional, for forecast preconditioning)**                          | A `weather` entity that provides the hourly forecast for preconditioning.                                                                                                                                    |
-| **Whole-home average temperature sensor (optional, overrides the computed average)** | Replaces the computed whole-home average temperature; falls back to computed if unavailable.                                                                                                                 |
-| **Whole-home average humidity sensor (optional, overrides the computed average)**    | Replaces the computed whole-home average humidity; falls back to computed if unavailable.                                                                                                                    |
-| **AC condensate drain / tank-full sensor (optional)**                                | A `binary_sensor` that turns on when an AC's condensate tank needs emptying (for units without a drain line). While on past the **AC drain grace period**, the AC is held off — see **AC drain protection**. |
+| Field                                                                                | What it is                                                                                                                                                                                                         |
+| ------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| **Outdoor temperature sensor (optional)**                                            | A `sensor` with the temperature device class. Used for outdoor gating and adaptive cooling comfort.                                                                                                                |
+| **Weather entity (optional, for forecast preconditioning)**                          | A `weather` entity that provides the hourly forecast for preconditioning.                                                                                                                                          |
+| **Whole-home average temperature sensor (optional, overrides the computed average)** | Replaces the computed whole-home average temperature; falls back to computed if unavailable.                                                                                                                       |
+| **Whole-home average humidity sensor (optional, overrides the computed average)**    | Replaces the computed whole-home average humidity; falls back to computed if unavailable.                                                                                                                          |
+| **AC condensate drain / tank-full sensor (optional)**                                | A `binary_sensor` that turns on when an AC's condensate tank needs emptying (for units without a drain line). If it stays on longer than the **AC drain grace period**, the AC stops. See **AC drain protection**. |
 
-The override sensors replace the computed whole-home average wherever it's
-used; how that average drives control — and what happens when an override goes
-stale — is covered in [How it controls](../guides/how-it-controls.md).
+For the effect of the home average on control, see
+[How it controls](../guides/how-it-controls.md).
 
-### Presets
+### Presets and per-room thermostats
 
-| Field       | Default                  | What it is                                                                                                                          |
-| ----------- | ------------------------ | ----------------------------------------------------------------------------------------------------------------------------------- |
-| **Presets** | Home, Away, Sleep, Boost | Which presets the thermostat offers. Only selected presets get their tuning `number` entities; the manual band is always available. |
+| Field                                | Default                  | What it is                                                                                                                                 |
+| ------------------------------------ | ------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------ |
+| **Presets**                          | Home, Away, Sleep, Boost | Which presets the master thermostat offers. Only selected presets get their tuning `number` entities; the manual band is always available. |
+| **Expose per-room climate entities** | On (`true`)              | Creates a thermostat entity and a device for each managed Home Assistant area. Turn it off to keep only the hub device.                    |
 
 ### Advanced: TRV discovery hints
 
@@ -67,33 +63,32 @@ stale — is covered in [How it controls](../guides/how-it-controls.md).
 | **TRV valve-opening number name hints (comma-separated)**     | `valve_opening_degree, valve_opening, valve_position`                        | Name fragments used to discover each TRV's valve-opening `number` entity (MPC mode).        |
 | **TRV local-calibration number name hints (comma-separated)** | `local_temperature_calibration, temperature_calibration, temperature_offset` | Name fragments used to discover each TRV's local-calibration `number` entity (offset mode). |
 
-These only matter for the `mpc` and `offset` [calibration modes](../guides/hardware.md).
-The defaults match Zigbee2MQTT naming; if you add a TRV from another brand
-whose entities are named differently, add its naming here (comma-separated) so
-MPC/offset can find them.
+Only the `mpc` and `offset` [calibration modes](../guides/hardware.md) use these
+fields. The defaults match the names from Zigbee2MQTT. If your TRV uses other names, add
+them here.
 
 !!! note
 
-    Everything else — presets, toggles, tuning numbers — lives as runtime
-    entities on the hub device, not in this dialog. You adjust them live, no
-    reload needed.
+    All other settings are switches, numbers and selects on the hub device. You can
+    change them at any time without a reload.
 
 ## What appears after setup
 
-A single hub device is created exposing the whole-home
-`climate.climate_orchestrator` entity, the home-average / feels-like / slope /
-adaptive sensors, per-device diagnostic sensors, the window/frost/dehumidifying
-binary sensors, the **TRV calibration mode** select, the feature-toggle
-switches, and the tuning numbers (including per-preset band edges and a
-per-area band offset). The full list with descriptions is in the
-[reference](../reference/entities.md).
+- **The hub device, `Climate Orchestrator`.** It has the master thermostat
+  `climate.climate_orchestrator`, the whole-home sensors, the feature switches, the
+  tuning numbers and the **TRV calibration mode** select.
+- **One device per managed area**, if **Expose per-room climate entities** is on. It has
+  the room thermostat, the `<area> band offset` number, and the diagnostic sensors of
+  the TRVs and ACs in that room. If a TRV or AC has no area, its diagnostics stay on the
+  hub device.
+
+For the full list, see the [reference](../reference/entities.md).
 
 ## Where to go next
 
-- [How it controls](../guides/how-it-controls.md) — understand the band, the asymmetric
-  trigger, and the per-cycle logic.
-- [Comfort features](../guides/comfort-features.md) — presets, per-area offsets, adaptive
-  cooling, forecast preconditioning.
-- [Reference](../reference/entities.md) — every entity and setting, with defaults.
+- [How it controls](../guides/how-it-controls.md): when devices start and stop.
+- [Comfort features](../guides/comfort-features.md): presets, boost, room offsets and
+  weather features.
+- [Reference](../reference/entities.md): every entity and setting, with defaults.
 
 Next: [How it controls](../guides/how-it-controls.md)

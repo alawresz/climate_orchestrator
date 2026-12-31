@@ -1,18 +1,17 @@
 # Hardware
 
-The control loop decides *whether* each device should heat or cool. This page
-covers *how* that intent becomes commands, which differs for radiator valves and
-air conditioners — plus the valve-maintenance tooling that keeps TRVs healthy.
+This page explains how a decision to heat or cool becomes commands for radiator valves
+and air conditioners, and how to keep the valves from getting stuck.
 
 ## Driving the radiators (TRV calibration modes)
 
-A TRV's built-in sensor sits on the hot radiator and reads warmer than the room,
-so left alone it closes the valve before the room is warm. The **TRV calibration
-mode** select chooses how Climate Orchestrator handles that:
+The sensor in a TRV is next to the hot radiator and reads warmer than the room, so the
+TRV closes its valve before the room is warm. The **TRV calibration mode** select sets
+how Climate Orchestrator corrects this:
 
-- **`target` (default, safe).** The TRV is told to heat to the band's heat target
-  (`heat setpoint + tolerance`), trusting the TRV's own loop. Always works, but
-  inherits the TRV's sensor bias. The recommended starting point.
+- **`target` (default, safe).** The TRV gets the heat target as its setpoint
+  (`heat setpoint + tolerance`) and controls the valve itself. This works with every
+  TRV but does not correct the sensor. Start with this mode.
 
 - **`offset`.** Climate Orchestrator writes the TRV's `local_temperature_calibration`
   with `active calibration + (room temperature − TRV's own reading)`, so the TRV's
@@ -21,34 +20,29 @@ mode** select chooses how Climate Orchestrator handles that:
   one. To save the TRV battery, it writes only when the correction moves
   by 0.5 °C or more, and at most once every 5 minutes.
 
-- **`mpc` (Model Predictive Control).** Climate Orchestrator learns each room and drives
-  the valve opening directly:
+- **`mpc` (Model Predictive Control).** Climate Orchestrator learns how each room heats
+  up and sets the valve opening directly:
 
-    1. **Thermal model per room** — first-order: `temperature change per minute = gain × valve − loss × (room − outdoor)`. `gain` is how fast a fully-open
-       valve heats the room (K/min); `loss` is how fast it leaks heat (per minute).
-    2. **Learning (system identification)** — fits `gain` and `loss` from observed
-       `(valve, temperature change, outdoor)` samples with a least-squares solver
-       (SciPy), regularised toward sane priors. After ~6 samples it moves from
-       **learning** to **ready**; the fitted values show as attributes on the
-       **MPC learning status** diagnostic and persist across restarts.
-    3. **A Kalman filter** smooths the noisy, slow-reporting sensor between updates.
-    4. **Receding-horizon optimisation** — simulates the room a few steps ahead
-       under the learned model and writes the **valve opening percentage** that best
-       reaches the heat target, easing off before overshooting. When the room no
-       longer needs heat, the valve is driven **fully closed** rather than left at
-       its last opening (a common cause of a TRV that "stays open" and keeps
-       heating).
+    1. **Model.** Each room has a simple model: `temperature change per minute = gain × valve − loss × (room − outdoor)`. `gain` is how fast a fully open
+       valve heats the room, and `loss` is how fast the room loses heat.
+    2. **Learning.** The integration calculates `gain` and `loss` from the measured
+       temperatures. After about 6 samples the status changes from **learning** to
+       **ready**. The values are attributes of the **MPC learning status** diagnostic
+       and stay after a restart.
+    3. **Filter.** A Kalman filter smooths the sensor readings.
+    4. **Valve opening.** The integration simulates the next few minutes and writes the
+       opening that brings the room closest to the heat target. When the room needs no
+       more heat, it closes the valve **fully**.
 
-If a TRV doesn't expose the `valve_opening_degree` /
-`local_temperature_calibration` numbers (Zigbee2MQTT naming by default, but the
-discovery hints are configurable in the options dialog for other brands),
-`mpc`/`offset` can't act and the device falls back to `target` safely.
+The `mpc` and `offset` modes need the `valve_opening_degree` or
+`local_temperature_calibration` number of the TRV. These are the names from
+Zigbee2MQTT. For other brands, set the name hints in the options. If the number cannot
+be found, the TRV uses `target` mode.
 
 !!! warning
 
-    The hardware-specific TRV valve/offset writes are not yet validated on real
-    devices. Validate on your hardware before trusting it on the radiators —
-    `target` is the safe baseline.
+    The TRV valve and offset writes are not yet validated on real devices. Test them on
+    your hardware before you rely on them.
 
 Climate Orchestrator saves each TRV number before it writes to it the first time. It
 writes the saved value back when you change to a mode that does not use that number,
@@ -67,47 +61,42 @@ In `mpc` mode, a TRV with a `valve_closing_degree` number (SONOFF TRVZB) gets bo
 limits: opening `X` and closing `100 − X`. Do not set these two numbers by hand in
 this mode.
 
-For the full maths behind MPC, see the [MPC deep dive](../internals/mpc.md).
+For the maths, see the [MPC deep dive](../internals/mpc.md).
 
 ## Driving the air conditioner
 
-An AC is driven purely through its **setpoint** (Climate Orchestrator never fakes its
-sensor). Two facts shape the logic: its internal sensor reads cooler than the
-room, and it only runs the compressor when its setpoint is below what that sensor
-reads. So when cooling is wanted, the commanded setpoint is the lower of:
+An AC is controlled with its **setpoint** only. The sensor in an AC reads cooler than
+the room, and the compressor runs only while the setpoint is below that reading. When
+the room needs cooling, Climate Orchestrator thus calculates two setpoints and sends the
+lower one:
 
-1. **Room-referenced:** `cool target − bias`. The **AC cooling setpoint bias**
-   pushes below the real target so the AC's sensor doesn't satisfy before the
-   room. With **Self-tuning AC bias** on (default), an integral controller grows the
-   bias (up to **Max AC cooling setpoint bias**) while the room stays above target
-   and cools too slowly, then decays it back once satisfied.
-2. **Compressor-referenced (proportional):** below the AC's *own* reported
-   temperature by `max(how far the room is above target, 1 °C)`, so the compressor
-   always runs and harder when the room is further over target.
+1. **From the room:** `cool target − bias`. The **AC cooling setpoint bias** stops the
+   AC from switching off before the room is cool. With **Self-tuning AC bias** on
+   (default), the bias grows while the room is above target, up to **Max AC cooling
+   setpoint bias**, and goes down again when the room is cool.
+2. **From the sensor in the AC:** its reading minus the distance of the room from the
+   target, and minus at least 1 °C. This keeps the compressor on, and it cools harder
+   when the room is much too warm.
 
-Whichever is lower wins, clamped to the AC's accepted range and snapped to its
-step. The room sensor (via the engine releasing the demand) is what stops it. If
-the dew point is high the AC can run **dry** mode instead, and any fan/swing modes
-it supports are surfaced on the whole-home entity and forwarded.
+The result is limited to the range of the AC and rounded to its step. The room sensor
+decides when cooling stops. If the dew point is high, the AC can run in **dry** mode
+instead. If the AC has fan and swing modes, you can set them on the whole-home
+thermostat.
 
-Because that anchored setpoint drifts a little every cycle, the commanded value
-is **throttled**: it's only re-sent when it moves at least 0.5 °C *and* a few
-minutes have passed, with a periodic keep-alive re-assert. This keeps a steady
-cooling run from spamming the AC with near-identical setpoint changes.
+The calculated setpoint changes a little in every cycle. To avoid many small commands,
+the integration sends a new setpoint only after a change of 0.5 °C or more *and* at least
+3 minutes. It also repeats the setpoint every 15 minutes.
 
 ## Valve maintenance
 
-A TRV valve held at one position for a long time can seize or scale. Two ways to
-exercise it:
+A TRV valve that stays in one position for a long time can get stuck. There are two ways
+to move it:
 
-- **Manual service.** Call `climate_orchestrator.run_valve_maintenance` to drive
-  the TRV valves fully open then closed once. Optional `trvs:` scopes it to
-  specific valves (default: all). See
-  [Services & automations](services-automations.md).
-- **Automatic.** Turn on the **Automatic valve maintenance** switch to run the
-  same exercise periodically, every **Valve maintenance interval** days
-  (default 30). It's skipped while a room is actively heating. If no valve
-  opening numbers can be found (hint mismatch, renamed devices), a warning is
-  logged and the run is deferred to the next interval.
+- **By hand.** Call `climate_orchestrator.run_valve_maintenance`. It opens the valves
+  fully and closes them again. See [Services & automations](services-automations.md).
+- **Automatically.** Turn on the **Automatic valve maintenance** switch. The same
+  movement then runs every **Valve maintenance interval** days (default 30), but not
+  while a room is heating. If no valve number can be found, the integration logs a
+  warning and tries again after the next interval.
 
 Next: [Reference](../reference/entities.md)

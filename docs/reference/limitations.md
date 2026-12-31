@@ -1,44 +1,35 @@
 # Known limitations
 
-- **One home per Home Assistant instance** — a single config entry drives one
-  whole-home entity. Per-room *bias* exists (area band offsets), but rooms
-  don't have independent schedules; use presets + automations for time-based
-  behaviour.
-- **Rooms need their own sensors for full local control.** A device whose HA
-  area has no temperature sensor is controlled against the home average only.
-- **Valve/calibration discovery is name-based.** MPC and offset modes find a
-  TRV's `number` entities by name hints (Zigbee2MQTT/SONOFF defaults,
-  configurable in options); a brand with different naming needs its hints set.
-- **MPC learns from history.** After install or a learning reset, valve
-  control starts from conservative priors and typically needs a few hours of
-  heating to fit a room's model (watch the *MPC learning status* sensors).
-- **MPC assumes a constant radiator output.** The learned model treats heating
-  power at a given valve opening as fixed (it learns one `gain`). On a
-  **weather-compensated hydronic system** — most district heating, and condensing
-  boilers with an outdoor-reset curve — the supply-water temperature rises as it
-  gets colder, so the *same* valve opening emits more heat in harsh weather. MPC
-  captures the increased heat *loss* (the `loss·(room − outdoor)` term) but not
-  the increased *output*; it re-learns `gain` over a rolling window, so comfort
-  is held by feedback, but expect a worse model fit and weaker preconditioning,
-  with transient over/undershoot when the supply temperature shifts quickly. On
-  such systems **`offset` calibration mode is sometimes the better choice** — it lets
-  the valve's own loop modulate against whatever water temperature is present. A
-  repair notice flags a TRV whose MPC model fits persistently poorly.
-- **Forecast preconditioning needs an hourly forecast** from the configured
-  weather entity, and only ever *raises* heating — it won't pre-cool.
-- **Manual-override detection is heuristic.** A takeover is recognised by its
-  trajectory (the device *was* at the commanded state, then moved away), so
-  two rare races exist: a manual change made while a command is still in
-  flight is read as non-compliance instead (the watchdog's case, no
-  takeover), and a state report landing in the same instant the command
-  itself changes can start a spurious takeover. Both windows are
-  milliseconds wide and the consequences bounded — at worst one device is
-  left alone for the **Manual override duration**, any interaction with the
-  thermostat reasserts control, and frost protection punches through
-  regardless.
-- **Devices must be standard HA `climate` entities** exposing the usual
-  attributes (`hvac_modes`, `current_temperature`, min/max). Anything that
-  does is fair game; anything that doesn't isn't.
+- **One home per Home Assistant instance.** You can add the integration only once.
+  Rooms do not have their own schedules or their own Home, Sleep and Away presets. For
+  changes by time of day, use automations that set the master preset, a room offset, or
+  a room thermostat to off.
+- **Frost protection needs the master on.** It does not run while the whole-home
+  thermostat is **Off**, and it uses radiator valves only.
+- **A room needs its own sensor.** If the area of a device has no temperature sensor,
+  the device uses the home average only.
+- **TRV numbers are found by name.** The MPC and offset modes look for the `number`
+  entities of the TRV by name. The defaults match Zigbee2MQTT and SONOFF. For other
+  brands, set the name hints in the options.
+- **MPC must learn first.** After the installation or a learning reset, MPC usually needs
+  a few hours of heating before its model fits the room. See the *MPC learning status*
+  sensors.
+- **MPC assumes that the water temperature is constant.** In a **weather-compensated**
+  system (most district heating, and condensing boilers with an outdoor-reset curve),
+  the water is hotter in cold weather, so the same valve opening gives more heat. The
+  model cannot show this. The room still reaches its target, but the model fits less
+  well, pre-heating is less accurate, and the temperature can go over or under the
+  target for a short time when the water temperature changes quickly. **`offset` mode is
+  often better in such a system.** A repair notice tells you if the model of a TRV fits
+  badly for a long time.
+- **Forecast preconditioning can only add heat.** It needs an hourly forecast and does
+  not pre-cool.
+- **The detection of manual changes is not perfect.** A manual change at the same moment
+  as a command can be missed. A status report at the same moment as a new command can
+  start an override by mistake. Both are rare. In the worst case, one device is left
+  alone for the **Manual override duration**. To end the override, change the preset, mode
+  or setpoint on the thermostat.
+- **Devices must be standard Home Assistant `climate` entities** with `hvac_modes`,
+  `current_temperature` and a minimum and maximum temperature.
 
-Next: back to the [introduction](../getting-started/introduction.md), or dive into the
-[internals](../internals/architecture.md).
+For the design behind these limits, see the [internals](../internals/architecture.md).

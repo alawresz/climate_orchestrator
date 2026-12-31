@@ -38,38 +38,33 @@ older versions.
     ```
 
 2. **Fully restart** Home Assistant (a new integration is only discovered on
-   startup; "reload" is not enough). On first start HA installs `scipy`.
+   startup, so a reload is not enough). At the first start, Home Assistant installs
+   `scipy`.
 
-3. **Settings → Devices & Services → Add Integration → "Climate Orchestrator"**, then
-   select your TRVs, ACs, and (optionally) an outdoor sensor, a weather entity,
-   and your own whole-home average temperature/humidity sensors — see
-   [First setup](first-setup.md) for a walkthrough of every field.
+3. **Settings → Devices & Services → Add Integration → "Climate Orchestrator"**. For
+   each field in the form, see [First setup](first-setup.md).
 
 ## Changing the configuration later
 
-You can change the selected devices — and every other setup field, including
-the advanced TRV name hints — later via the integration's **Configure**
-(options) dialog. Each field is explained in
-[First setup](first-setup.md).
+Open **Configure** on the integration to change the selected devices or any other
+setup field. See [First setup](first-setup.md).
 
 ## Upgrading
 
 Install the new version from **Settings → Updates**, then restart Home
 Assistant. To test prereleases, select **Include pre-releases** in the menu of
-the integration in the Marketplace, or enable *Show beta versions* in HACS. All
-tunables and learned state (MPC models, adaptive values) persist across
-restarts, so an upgrade resumes where it left off.
+the integration in the Marketplace, or enable *Show beta versions* in HACS. An upgrade
+keeps your settings and the learned state (MPC models and adaptive values).
 
 ## Removal
 
 1. Go to **Settings → Devices & services → Climate Orchestrator**, open the
-   entry's menu (⋮) and choose **Delete**. The integration's persisted learned
-   state (MPC models, adaptive values) is cleaned up automatically.
+   entry's menu (⋮) and choose **Delete**. This also deletes the learned state.
 2. Remove the integration from the Marketplace or HACS (or delete
    `custom_components/climate_orchestrator/` for a manual install) and restart
    Home Assistant.
-3. Your TRVs and ACs simply stop being orchestrated — they keep their last
-   commanded mode and setpoint and return to manual control. The valve limits and
+3. Your TRVs and ACs keep their last mode and setpoint, and you control them by hand
+   again. The valve limits and
    the calibration of each TRV go back to
    [the values from before](../guides/hardware.md#driving-the-radiators-trv-calibration-modes).
    Make sure that the TRVs are online when you delete the entry. If one is offline,

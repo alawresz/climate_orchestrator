@@ -12,6 +12,7 @@ DOMAIN: Final = "climate_orchestrator"
 DEFAULT_TITLE: Final = "Climate Orchestrator"
 MANUFACTURER: Final = "Climate Orchestrator"
 MODEL: Final = "Whole-home orchestrator"
+AREA_MODEL: Final = "Area thermostat"
 
 PLATFORMS: Final[list[Platform]] = [
     Platform.BINARY_SENSOR,
@@ -51,6 +52,10 @@ CONF_CALIBRATION_HINTS: Final = "calibration_hints"
 # available). Unset means all — selecting fewer drops the unused presets from
 # the climate entity and skips creating their setpoint number entities.
 CONF_PRESETS: Final = "presets"
+# Whether to expose one offset-backed climate entity (and child device) per
+# managed Home Assistant area. On by default; turning it off reverts to the
+# single whole-home hub layout.
+CONF_EXPOSE_AREA_CLIMATES: Final = "expose_area_climates"
 
 # --- Control surface defaults ------------------------------------------------
 TARGET_TEMP_STEP: Final = 0.5
@@ -173,6 +178,8 @@ DEFAULT_PRESETS: Final[dict[str, tuple[float, float]]] = {
 }
 DEFAULT_PRESET: Final = "home"
 
+# Preset used by per-area climate entities when following the master band.
+PRESET_FOLLOW_MASTER: Final = "follow_master"
 # Boost: a temporary override preset (HA's standard "boost"), not a band of its
 # own — it takes the previous preset's band and pushes the demanded edge by
 # **Boost offset** for **Boost duration**, then reverts automatically. The big

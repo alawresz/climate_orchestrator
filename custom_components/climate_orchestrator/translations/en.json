@@ -13,6 +13,7 @@
           "home_humidity_sensor": "Whole-home average humidity sensor (optional, overrides the computed average)",
           "ac_drain_sensor": "AC condensate drain / tank-full sensor (optional)",
           "presets": "Presets",
+          "expose_area_climates": "Expose per-room climate entities",
           "valve_opening_hints": "TRV valve-opening number name hints (comma-separated)",
           "calibration_hints": "TRV local-calibration number name hints (comma-separated)"
         },
@@ -25,6 +26,7 @@
           "home_humidity_sensor": "Replaces the computed whole-home average humidity; falls back to computed if unavailable.",
           "ac_drain_sensor": "A binary sensor that turns on when an AC's condensate tank needs emptying. While on past the grace window, the AC is held off until it clears.",
           "presets": "Which presets to offer on the thermostat. Only selected presets get editable setpoint entities; manual setpoints are always available.",
+          "expose_area_climates": "Create an offset-backed thermostat entity and child device for each managed Home Assistant area, under the whole-home master.",
           "valve_opening_hints": "Name fragments used to discover each TRV's valve-opening number entity (MPC mode).",
           "calibration_hints": "Name fragments used to discover each TRV's local-calibration number entity (offset mode)."
         }
@@ -51,6 +53,7 @@
           "home_humidity_sensor": "Whole-home average humidity sensor (optional, overrides the computed average)",
           "ac_drain_sensor": "AC condensate drain / tank-full sensor (optional)",
           "presets": "Presets",
+          "expose_area_climates": "Expose per-room climate entities",
           "valve_opening_hints": "TRV valve-opening number name hints (comma-separated)",
           "calibration_hints": "TRV local-calibration number name hints (comma-separated)"
         },
@@ -63,6 +66,7 @@
           "home_humidity_sensor": "Replaces the computed whole-home average humidity; falls back to computed if unavailable.",
           "ac_drain_sensor": "A binary sensor that turns on when an AC's condensate tank needs emptying. While on past the grace window, the AC is held off until it clears.",
           "presets": "Which presets to offer on the thermostat. Only selected presets get editable setpoint entities; manual setpoints are always available.",
+          "expose_area_climates": "Create an offset-backed thermostat entity and child device for each managed Home Assistant area, under the whole-home master.",
           "valve_opening_hints": "Name fragments used to discover each TRV's valve-opening number entity (MPC mode).",
           "calibration_hints": "Name fragments used to discover each TRV's local-calibration number entity (offset mode)."
         }
@@ -83,6 +87,18 @@
     }
   },
   "entity": {
+    "climate": {
+      "area_climate": {
+        "state_attributes": {
+          "preset_mode": {
+            "state": {
+              "follow_master": "Follow master",
+              "boost": "Boost"
+            }
+          }
+        }
+      }
+    },
     "sensor": {
       "home_avg_temperature": { "name": "Home average temperature" },
       "home_avg_humidity": { "name": "Home average humidity" },
@@ -121,6 +137,7 @@
           "window_open": "Paused — window open",
           "outdoor_gating": "Paused — outdoor temperature",
           "manual_override": "Paused — manual override",
+          "room_off": "Paused — room off",
           "drain_full": "Paused — AC condensate tank full",
           "unavailable": "Device unavailable",
           "no_data": "No sensor data"
@@ -219,6 +236,9 @@
   "exceptions": {
     "no_maintenance_valves": {
       "message": "No valve-opening number entities were found for the selected TRVs. Check the valve name hints in the integration's options."
+    },
+    "master_is_off": {
+      "message": "Cannot turn on a room while the whole-home Climate Orchestrator is off. Turn on the main thermostat first."
     }
   },
   "issues": {

@@ -8,10 +8,9 @@
 `main` is protected by a repository **ruleset**: required status checks, no
 force-push, no deletion, with a small bypass list. python-semantic-release, run
 in CI on merge to `main`, needs to push a release commit (`chore(release): …`)
-and a tag back to `main` — which the ruleset blocks unless the pushing actor is
-a bypass actor.
+and a tag back to `main`. The ruleset blocks this unless the actor is on the bypass list.
 
-The natural first choices both fail, in ways that are easy to forget:
+The two simple solutions do not work:
 
 - **The default `GITHUB_TOKEN`** cannot be granted ruleset bypass; pushes with
   it are rejected (`GH013`).
@@ -20,8 +19,7 @@ The natural first choices both fail, in ways that are easy to forget:
   *"Actor GitHub Actions integration must be part of the ruleset source or owner
   organization"* (422), and the UI offers no way to add it.
 
-So on a personal repo there is no built-in actor that can both run CI and bypass
-the ruleset.
+A personal repository thus has no built-in actor that can run CI and bypass the ruleset.
 
 ## Decision
 
@@ -29,29 +27,26 @@ Use a **dedicated GitHub App** as the release identity. The release workflow
 mints a short-lived installation token
 (`actions/create-github-app-token`, `permission-contents: write`, from
 `secrets.RELEASE_APP_ID` / `RELEASE_APP_PRIVATE_KEY`) and uses it for the PSR
-push, the tag, and the downstream dispatch. The App **is** addable to the
-ruleset bypass list (it is a first-class actor the owner controls), so its
-pushes are accepted while `main` stays protected against everything else.
+push, the tag, and the start of the docs workflow. The App can be on the bypass list, so its
+pushes are accepted, and `main` stays protected against all others.
 
 ## Options Considered
 
-| Option                                 | Outcome                                                                                                         |
-| -------------------------------------- | --------------------------------------------------------------------------------------------------------------- |
-| `GITHUB_TOKEN` pushes to `main`        | Rejected by the ruleset (`GH013`)                                                                               |
-| Add "GitHub Actions" as a bypass actor | Impossible on a user repo (422)                                                                                 |
-| Drop to classic branch protection      | Loosens protection, and Scorecard can't read classic protection via the API — regresses the security posture    |
-| Personal access token (PAT)            | Works, but ties releases to a human account and a long-lived secret; worse blast radius than a scoped App token |
-| **Dedicated GitHub App (chosen)**      | Addable to bypass; short-lived scoped token; not tied to a person                                               |
+| Option                                 | Outcome                                                                                                                 |
+| -------------------------------------- | ----------------------------------------------------------------------------------------------------------------------- |
+| `GITHUB_TOKEN` pushes to `main`        | Rejected by the ruleset (`GH013`)                                                                                       |
+| Add "GitHub Actions" as a bypass actor | Impossible on a user repo (422)                                                                                         |
+| Drop to classic branch protection      | Less protection, and Scorecard cannot read classic protection from the API                                              |
+| Personal access token (PAT)            | Works, but needs the account of a person and a secret that is valid for a long time, with more rights than an App token |
+| **Dedicated GitHub App (chosen)**      | Can be on the bypass list; short-lived token with few rights; does not depend on a person                               |
 
 ## Consequences
 
-- **Easier:** automated releases coexist with a protected `main`; the token is
-  short-lived and narrowly scoped (`contents: write`), satisfying the
-  Dangerous-Workflow / least-privilege checks.
+- **Easier:** automatic releases work with a protected `main`. The token is short-lived and has
+  only `contents: write`.
 - **Operational cost:** two repository secrets (`RELEASE_APP_ID`,
   `RELEASE_APP_PRIVATE_KEY`) and an App whose private key must be rotated if
   leaked; the App must remain in the ruleset bypass list.
-- **Do not** revert to `GITHUB_TOKEN` or classic protection to "simplify" —
-  both reintroduce a problem this solved (a blocked release, or a Scorecard
-  regression). The zizmor "github-app token" advisory is addressed by scoping
-  the mint to `permission-contents: write`.
+- **Do not** go back to `GITHUB_TOKEN` or classic protection. The first one blocks the release,
+  and the second one decreases the Scorecard result. For the zizmor "github-app token" finding,
+  the token is limited to `permission-contents: write`.

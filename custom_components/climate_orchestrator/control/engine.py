@@ -73,6 +73,8 @@ class DeviceInput:
     previous: Demand = Demand.IDLE
     # Per-area comfort band offset (°C); positive runs the room warmer.
     offset: float = 0.0
+    # Room muted via its per-area climate entity (frost protection still runs).
+    room_off: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -106,6 +108,9 @@ def decide(device: DeviceInput, g: GlobalInput) -> DeviceDecision:
         and raw_local < g.frost_temp
     ):
         return _decision(device, Demand.HEAT, "frost_protection")
+
+    if device.room_off:
+        return _decision(device, Demand.IDLE, "room_off")
 
     # Drain protection (coolers only): a full condensate tank blocks anything
     # that produces more condensate — active cooling *and* the dew-point dry

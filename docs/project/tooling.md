@@ -1,95 +1,63 @@
 # Tooling and CI
 
-The project develops against current Home Assistant's Python while keeping the
-source loadable on the oldest supported HA install — two distinct version
-gates, explained [below](#python-versions-two-gates) — with current best
-practices enforced by ruff + mypy in CI.
+This page lists the development tools, the two Python version settings, and the CI
+workflows.
 
 ## Stack at a glance
 
-| Concern       | Choice                                                 | Notes                                                                                |
-| ------------- | ------------------------------------------------------ | ------------------------------------------------------------------------------------ |
-| Env/deps      | **uv**                                                 | Fast, lockfile, `uv run` for tasks.                                                  |
-| Lint + format | **ruff**                                               | Replaces black + flake8 + isort; format + lint in one.                               |
-| Types         | **mypy** (strict-ish)                                  | pyright optional in editor.                                                          |
-| Tests         | **pytest** + **pytest-homeassistant-custom-component** | The standard HA harness: `hass` fixture, config-entry/flow helpers, service mocking. |
-| Snapshots     | **syrupy**                                             | Entity-state and diagnostics snapshot tests.                                         |
-| Coverage      | **pytest-cov**                                         | Target ≥ 95% line + branch on `control/`, `sensing/`, `devices/`; gate in CI.        |
-| Hooks         | **pre-commit**                                         | ruff + mypy + end-of-file/whitespace.                                                |
-| CI            | **GitHub Actions**                                     | See below.                                                                           |
-| HA validation | **hassfest** + **HACS action**                         | Manifest/structure and HACS packaging validation.                                    |
+| Concern       | Choice                                                 | Notes                                              |
+| ------------- | ------------------------------------------------------ | -------------------------------------------------- |
+| Env/deps      | **uv**                                                 | Lockfile, and `uv run` for tasks.                  |
+| Lint + format | **ruff**                                               | Lint and format.                                   |
+| Types         | **mypy**                                               | See [below](#mypy-strict-config).                  |
+| Tests         | **pytest** + **pytest-homeassistant-custom-component** | The `hass` fixture and helpers for config entries. |
+| Snapshots     | **syrupy**                                             | Entity-state and diagnostics snapshot tests.       |
+| Coverage      | **pytest-cov**                                         | CI fails below 97% (line and branch).              |
+| Hooks         | **pre-commit**                                         | See [below](#pre-commit).                          |
+| CI            | **GitHub Actions**                                     | See below.                                         |
+| HA validation | **hassfest** + **HACS action**                         | Checks of the manifest and the HACS package.       |
 
 ## uv and the lockfile
 
-**uv** manages the environment and dependencies through a committed lockfile
-(`uv.lock`), so every developer and every CI run resolves the exact same
-dependency set; `uv sync --dev` reproduces it and `uv run <task>` executes
-inside it. CI installs uv (with Python 3.14, HA's runtime) via
-`astral-sh/setup-uv`.
+The lockfile `uv.lock` is in Git, so every developer and every CI run uses the same
+versions. `uv sync --dev` installs them, and `uv run <task>` runs a command with them.
 
 ## Python versions: two gates
 
-The integration is **not installed as a Python package**: the release zip is
-built from `custom_components/climate_orchestrator/` alone, HACS copies that
-folder into the user's config, and HA imports it as plain modules. No packaging
-metadata travels with it — the only dependency file HA reads is
-`manifest.json` (that's how `scipy` gets installed). `pyproject.toml` is the
-dev-tooling project only (`[tool.uv] package = false`), so its constraints
-never gate a user's install. Two settings therefore govern two different
-things:
+Users do not install the integration as a Python package. HACS copies the folder
+`custom_components/climate_orchestrator/`, and Home Assistant reads only `manifest.json` to
+install `scipy`. `pyproject.toml` is thus only for development, and there are two version
+settings:
 
-- **`requires-python` (currently `>=3.14.2`)** — the dev/test environment
-  floor, tracking current HA's runtime. It exists so uv resolves one coherent
-  lockfile instead of keeping resolution forks for old interpreters (pinned to
-  ancient, CVE-laden HA releases). mypy's `python_version` matches it because
-  mypy parses the installed `homeassistant` sources.
-- **`ruff target-version` (currently `py314`)**: the source-compatibility
-  floor: the oldest Python an HA install we support might run. Since nothing
-  enforces a version at install time, ruff is the only guard that the code
-  stays *loadable* there.
+- **`requires-python` (now `>=3.14.2`)** is the Python version for development and tests. It
+  follows Home Assistant, so that uv does not also resolve old Home Assistant versions. The
+  `python_version` of mypy is the same, because mypy reads the installed `homeassistant`
+  source.
+- **`target-version` of ruff (now `py314`)** is the oldest Python version on which the code
+  must run. Nothing checks the version when a user installs the integration, so ruff is the
+  only check.
 
-This split is why `from __future__ import annotations` is in every module:
-the `TC` ruleset moves type-only imports into `if TYPE_CHECKING:` blocks, and
-on pre-3.14 interpreters (eager annotation evaluation, no PEP 649) those
-annotations would otherwise `NameError` at import. The minimum supported HA now
-guarantees Python 3.14, so the imports are no longer necessary. They can go in a
-separate change, together with ruff's `FA` rules.
+Every module has `from __future__ import annotations`. This was necessary for Python versions
+before 3.14, because type-only imports are in `if TYPE_CHECKING:` blocks. The minimum Home
+Assistant version now has Python 3.14, so a separate change can remove these lines and the
+`FA` rules of ruff.
 
 ## ruff ruleset rationale
 
-ruff provides both formatting and linting in one tool. Beyond the basics, the
-ruleset enables: pycodestyle, pyflakes, isort, pyupgrade, flake8-bugbear,
-comprehensions, simplify, and async checks. These back the project's coding
-conventions:
+ruff checks and formats the code. For the rules, see `pyproject.toml`. The coding style is:
 
-- **Type hints everywhere** — fully annotated public and internal APIs;
-  `from __future__ import annotations`. No `Any` without justification.
-- **Dataclasses & immutability** — `@dataclass(frozen=True, slots=True)` for
-  value objects (`SmartClimateData`, `DeviceReading`, `Band`, `DeviceState`,
-  `DeviceCommand`, `AdapterCapabilities`, `Writes`,
-  `DeviceInput`/`GlobalInput`/`DeviceDecision`,
-  `Sample`/`ThermalParams`/`KalmanState`). Frozen by default; mutable runtime
-  state lives only in the coordinator.
-- **Enums over magic strings** — `StrEnum` for `Demand`, `DeviceKind`, `Mode`,
-  and `Status`; calibration modes and other fixed strings are named constants
-  in `const.py`, never inline literals.
-- **Pure functions for logic** — control math is side-effect-free and
-  dependency-injected, keeping I/O at the edges (coordinator/adapter).
-- **Modern syntax** — `X | None` unions (PEP 604), `match` where it clarifies,
-  `pathlib`, f-strings, comprehensions over manual loops,
-  `functools.cached_property` where apt.
-- **Async correctness** — no blocking calls in the event loop; `async`/`await`
-  throughout; `asyncio.gather` for parallel device commands; HA's `async_*`
-  APIs only.
-- **Errors & logging** — narrow exception handling (no bare `except`), typed
-  custom exceptions, structured `_LOGGER` messages with lazy `%` formatting.
-- **Docstrings** on modules and public callables; self-documenting names
-  elsewhere.
+- **Type hints** on all functions. Do not use `Any` without a reason.
+- **Frozen dataclasses** (`frozen=True, slots=True`) for values. Only the coordinator has
+  state that changes.
+- **`StrEnum` or a constant in `const.py`** instead of a string in the code.
+- **Pure functions** for control logic. I/O is only in the coordinator and the adapter.
+- **No blocking calls** in the event loop. Use the `async_*` functions of Home Assistant.
+- **Specific exceptions**, no bare `except`, and `%` formatting in log messages.
+- **Docstrings** for modules and public functions.
 
 ## mypy strict config
 
-mypy runs in strict-ish mode (`disallow_untyped_defs`, `warn_return_any`) over
-`custom_components/climate_orchestrator`:
+mypy checks the integration with `disallow_untyped_defs` and `warn_return_any`:
 
 ```bash
 uv run mypy custom_components/climate_orchestrator
@@ -97,121 +65,72 @@ uv run mypy custom_components/climate_orchestrator
 
 ## pre-commit
 
-pre-commit hooks run ruff (lint + format), mypy, end-of-file/whitespace fixers,
-a codespell pass (with `hass` whitelisted — it's the Home Assistant
-fixture/handle, not a misspelt "hash"), and the `strings.json` ↔
-`translations/en.json` sync check (see
+The hooks run ruff, mypy, codespell, checks of JSON, YAML and whitespace, and the comparison
+of `strings.json` with `translations/en.json` (see
 [Contributing](contributing.md#project-conventions)).
 
 ## CI workflows (GitHub Actions)
 
-CI is `.github/workflows/ci.yml`, which also unlocks HACS distribution. Jobs
-are **path-scoped** by a leading `changes` job so a docs-only change doesn't
-pay for the full test run: a pull request is classified by its diff against
-the base branch, a push by its diff against the **last release tag** — exactly
-the commits semantic-release would put in the next release, so a code push can
-never reach a release with its tests skipped by a later docs-only push. PRs
-from this repo's `feat/**`/`fix/**` branches skip CI entirely (the push event
-already covers them); fork PRs and other branch names — Dependabot's
-`dependabot/**` in particular — still run, since those have no push runs to
-lean on. A concurrency group cancels obsolete in-flight runs
-when the same ref is pushed again, and every job carries a 30-minute timeout
-(here and in the other workflows) so nothing can burn runners for GitHub's
-6-hour default. The jobs:
+### `ci.yml`
 
-- **lint** (every change) — `uv lock --check` (the committed lockfile must
-  match `pyproject.toml`), `uv run ruff check .` + `ruff format --check`,
-  codespell (same pinned hook as pre-commit), the `strings.json` ↔
-  `translations/en.json` byte-identity check, and two workflow linters:
-  **zizmor** (security) and **actionlint** (correctness: expression errors +
-  shellcheck over `run:` blocks, via the `actionlint-py` binary wheel).
-- **test** (code changes) — `uv run mypy custom_components/climate_orchestrator`
-  and `uv run pytest --cov-report=xml --junitxml=junit.xml`. Coverage goes to
-  Codecov, and the JUnit file feeds **Codecov Test Analytics** (per-test run
-  times, failure rates, flake detection — uploaded with
-  `report_type: test_results`, even when pytest fails, since failure data is
-  the point). CI pytest runs with `--timeout=120` (pytest-timeout; a CI-only
-  flag, like coverage) and `HYPOTHESIS_PROFILE=ci` (no deadline —
-  loaded-runner deadline flake protection).
-- **docs** (docs changes) — the strict no-deploy MkDocs build; the same
-  command as the Pages deploy, so a broken link or anchor fails the PR.
-- **hassfest** (integration changes) — `home-assistant/actions/hassfest`
-  validates the manifest/structure, including `strings.json`.
-- **hacs** (integration changes) — `hacs/action` with `category: integration`.
+The `changes` job looks at which files changed, so a change of only the docs does not run all
+tests. A pull request is compared with its base branch. A push is compared with the **last
+release tag**, because the next release contains all commits since then. Otherwise, a push with
+only docs could start a release with code that was not tested.
+
+A pull request from a `feat/**` or `fix/**` branch of this repository does not run CI again,
+because the push already did. A new push stops the old run. The jobs are:
+
+- **lint** (all changes): `uv lock --check`, ruff, codespell, the comparison of `strings.json`
+  with `translations/en.json`, and two checks of the workflows: **zizmor** for security and
+  **actionlint** for errors.
+- **test** (code): mypy and pytest. The coverage and the test results go to Codecov, also if a
+  test fails. In CI only, a test has a limit of 120 s, and Hypothesis has no deadline.
+- **docs** (docs): the strict MkDocs build. A broken internal link fails the job.
+- **hassfest** (integration): checks the manifest and `strings.json`.
+- **hacs** (integration): `hacs/action` with `category: integration`.
   It runs with no `ignore`, because the Marketplace catalog (`hacs/default`)
   rejects repositories that skip a check. The brands check passes on
   `custom_components/climate_orchestrator/brand/icon.png`. The SVG source stays
   in the repo-root `brand/`.
 
-Two scheduled workflows complement CI; each files (or bumps) a `ci`-labelled
-tracking issue when it fails and closes it again on the first green run,
-with a comment naming the commit it recovered at:
+### Scheduled workflows
 
-- A weekly **`links.yml`** runs lychee over the README, the changelog, the
-  docs chapters, and the issue/PR templates to catch dead *external* links
-  (internal docs links are gated per-PR by the strict MkDocs build).
-- A weekly **`ha-dev.yml`** ("HA compatibility") canary covers both ends of
-  the supported HA range: the test suite **plus mypy** against HA's latest
-  *pre-release* (uv `--prerelease=allow` upgrade over the locked venv — type
-  errors often surface upstream breakage before tests do), and the test suite
-  against the **oldest supported HA** (hacs.json's floor, currently 2026.3,
-  via the matching PHACC pin in an unlocked env): the claimed
-  floor is only honest while something tests it. Scheduled, so neither gates PRs; a red floor run means either
-  a compat fix or raising the floor.
+These run each week. If one fails, it opens an issue with the `ci` label and closes it after
+the next successful run.
 
-Three further automation workflows round things out. A weekly
-**`scorecard.yml`** runs OpenSSF Scorecard over the repo's supply-chain
-practices (pinned actions, token permissions, update tooling), feeding the
-Security → Code scanning panel and the README badge. **`codeql.yml`** runs
-CodeQL on every push to main and weekly, analyzing both the Python source and
-the GitHub Actions workflows (the `actions` query pack complements zizmor on
-workflow-injection patterns) — modest expected Python yield next to
-ruff/mypy, but it keeps security static analysis continuous.
-The repo also ships a root **`SECURITY.md`** (private vulnerability
-reporting, supported versions, artifact verification).
-**`dependabot-automerge.yml`** arms auto-merge (squash) on Dependabot's
-grouped minor/patch PRs once CI is green — semver-major bumps stay manual; it
-relies on the repo's "Allow auto-merge" setting plus required status checks
-on `main`, and accepts that the GITHUB_TOKEN-performed merge commit triggers
-no push CI of its own (the PR was fully gated, `chore(deps)` never releases,
-and the next push diffs against the last release tag, which includes it).
+- **`links.yml`** checks the external links in the docs, the README and the templates.
+- **`ha-dev.yml`** runs the tests with the newest *pre-release* of Home Assistant (also mypy)
+  and with the **oldest supported version** (now 2026.3). If the second one fails, fix the code
+  or increase the minimum version.
 
-**`docs.yml` (documentation deploy):** builds the versioned MkDocs site with
-mike and publishes it to GitHub Pages through the Actions deploy path. Only
-released versions are published: a stable release deploys **X.Y** and
-re-points **latest**, dispatched explicitly from `release.yml`. There is
-deliberately no `release` trigger — PSR publishes with the release app's
-token, whose release events fire for stables and prereleases alike, and a
-prerelease must never move the docs. `workflow_dispatch` can bootstrap or
-repair any version, or refresh the current one after a docs-only commit
-that cut no release. There is no
-rolling *dev* build of `main` — semantic-release versions nearly every
-change, so main never drifts far ahead of the newest numbered docs. The PR
-gate (`mkdocs build --strict`) lives in `ci.yml`; see [Releases](releases.md)
-for where the dispatch hooks into the release flow.
+### Other workflows
 
-`__init__.async_migrate_entry` scaffolds config-entry migration
-(`CONFIG_ENTRY_VERSION`, refuses future-version downgrades). When a change
-alters the config/options *schema* (renaming a key, changing its shape — not
-merely adding an optional key with a safe default): bump
-`CONFIG_ENTRY_VERSION` in `const.py` **and** the config flow's `VERSION`
-together, add the upgrade step to `async_migrate_entry`, and test it by
-setting up a `MockConfigEntry` carrying the old version and data shape.
-`quality_scale.yaml` tracks the HA integration quality scale — maintenance
-rules in [Contributing](contributing.md).
+- **`scorecard.yml`** runs the OpenSSF Scorecard each week.
+- **`codeql.yml`** runs CodeQL on the Python code and the workflows, each week and on each push
+  to `main`.
+- **`dependabot-automerge.yml`** merges minor and patch updates from Dependabot when CI is
+  green. You must merge major updates by hand.
+- **`docs.yml`** publishes the docs with mike to GitHub Pages. `release.yml` starts it for a
+  stable release, which updates **X.Y** and **latest**. It does not use the `release` event,
+  because prereleases also send that event and must not change the docs. After a change of only
+  the docs, start it by hand (`workflow_dispatch`) for the current version.
+
+## Changing the config entry
+
+If you rename a config key or change its type, do these steps. A new optional key with a
+default does not need them.
+
+1. Increase `CONFIG_ENTRY_VERSION` in `const.py`. The config flow uses it too.
+2. Add the conversion to `__init__.async_migrate_entry`.
+3. Add a test with a `MockConfigEntry` that has the old version and data.
 
 ## Supply-chain notes
 
-- All third-party actions are **pinned by commit SHA** with version comments;
-  Dependabot keeps them current.
-- **zizmor** lints the workflows themselves in CI, with the few accepted
-  findings suppressed inline with rationale (the release workflow's
-  `workflow_run` trigger + credential persistence for the PSR push, and the
-  unpinnable `hassfest@master`/`hacs@main` branches).
-- The release job additionally guards on
-  `head_repository == github.repository`.
-- Release artifacts carry build provenance attestation — see
-  [Releases](releases.md).
+- Third-party actions are **pinned by commit SHA**, and Dependabot updates them. The exceptions
+  are `hassfest@master` and `hacs@main`, which cannot be pinned.
+- **zizmor** checks the workflows. Each accepted finding has a comment with the reason.
+- The release job runs only if `head_repository == github.repository`.
+- Each release has a build provenance (see [Releases](releases.md)).
 
-Next: [Releases](releases.md) — how green CI becomes a tagged, HACS-consumable
-release.
+Next: [Releases](releases.md)

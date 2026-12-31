@@ -11,20 +11,28 @@ from __future__ import annotations
 import logging
 from typing import TYPE_CHECKING
 
+from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import entity_registry as er
 
 from .const import (
     CONF_ACS,
+    CONF_EXPOSE_AREA_CLIMATES,
     CONF_TRVS,
     CONFIG_ENTRY_VERSION,
     DEFAULT_PRESETS,
+    DEFAULT_TITLE,
+    DOMAIN,
+    MANUFACTURER,
+    MODEL,
     PLATFORMS,
     PRESET_BOOST,
 )
 from .coordinator import SmartClimateConfigEntry, SmartClimateCoordinator
 from .devices.original_numbers import OriginalNumbers
+from .entity import area_device_identifier
 from .persistence import async_remove_stores
-from .settings import enabled_presets, preset_number_key
+from .sensing.registry import resolve_area_id
+from .settings import area_offset_key, enabled_presets, preset_number_key
 
 if TYPE_CHECKING:
     from homeassistant.core import HomeAssistant
@@ -53,17 +61,37 @@ _PER_DEVICE_SUFFIXES = (
 )
 
 
+def _expected_area_ids(hass: HomeAssistant, config: dict[str, object]) -> set[str]:
+    """Distinct HA areas currently containing at least one managed device."""
+    trvs = config.get(CONF_TRVS)
+    acs = config.get(CONF_ACS)
+    managed: list[object] = [
+        *(trvs if isinstance(trvs, list) else []),
+        *(acs if isinstance(acs, list) else []),
+    ]
+    return {
+        area_id
+        for entity_id in managed
+        if (area_id := resolve_area_id(hass, str(entity_id))) is not None
+    }
+
+
+def _expose_area_climates(config: dict[str, object]) -> bool:
+    value = config.get(CONF_EXPOSE_AREA_CLIMATES)
+    return value if isinstance(value, bool) else True
+
+
 def _async_remove_retired_entities(
     hass: HomeAssistant, entry: SmartClimateConfigEntry
 ) -> None:
     """Drop registry entries for entities this configuration no longer creates.
 
     Covers entities retired by upgrades (fixed suffixes above), the setpoint
-    numbers of presets deselected in the options flow, and the per-device
-    diagnostic sensors of devices removed from the selection — without this,
-    all three linger in the registry as permanently-unavailable orphans.
+    numbers of presets deselected in the options flow, per-device diagnostic
+    sensors of removed devices, and per-area climate/offset entities whose area
+    is no longer managed (or when per-area climate entities are turned off).
     """
-    config = {**entry.data, **entry.options}
+    config: dict[str, object] = {**entry.data, **entry.options}
     selected = set(enabled_presets(config))
     deselected_ids = {
         f"{entry.entry_id}_{preset_number_key(preset, edge)}"
@@ -76,13 +104,29 @@ def _async_remove_retired_entities(
             (f"{entry.entry_id}_boost_offset", f"{entry.entry_id}_boost_duration")
         )
     # Per-device diagnostic entities the *current* device selection should have.
-    managed = [*config.get(CONF_TRVS, []), *config.get(CONF_ACS, [])]
+    trvs = config.get(CONF_TRVS)
+    acs = config.get(CONF_ACS)
+    managed = [
+        *(trvs if isinstance(trvs, list) else []),
+        *(acs if isinstance(acs, list) else []),
+    ]
     expected_device_ids = {
         f"{entry.entry_id}_{device}_{suffix}"
         for device in managed
         for suffix in _PER_DEVICE_SUFFIXES
     }
+    expected_areas = _expected_area_ids(hass, config)
+    expected_area_climates = (
+        {f"{entry.entry_id}_area_climate_{aid}" for aid in expected_areas}
+        if _expose_area_climates(config)
+        else set()
+    )
+    expected_area_offsets = {
+        f"{entry.entry_id}_{area_offset_key(aid)}" for aid in expected_areas
+    }
     prefix = f"{entry.entry_id}_"
+    area_climate_prefix = f"{entry.entry_id}_area_climate_"
+    area_offset_prefix = f"{entry.entry_id}_area_offset_"
     registry = er.async_get(hass)
     for entity in er.async_entries_for_config_entry(registry, entry.entry_id):
         uid = entity.unique_id
@@ -92,12 +136,47 @@ def _async_remove_retired_entities(
             and any(uid.endswith(f"_{suffix}") for suffix in _PER_DEVICE_SUFFIXES)
             and uid not in expected_device_ids
         )
+        orphan_area_climate = (
+            uid.startswith(area_climate_prefix) and uid not in expected_area_climates
+        )
+        orphan_area_offset = (
+            uid.startswith(area_offset_prefix) and uid not in expected_area_offsets
+        )
         if (
             uid.endswith(_RETIRED_UNIQUE_ID_SUFFIXES)
             or uid in deselected_ids
             or orphan_device
+            or orphan_area_climate
+            or orphan_area_offset
         ):
             registry.async_remove(entity.entity_id)
+
+
+def _async_remove_orphan_area_devices(
+    hass: HomeAssistant, entry: SmartClimateConfigEntry
+) -> None:
+    """Remove per-area child devices no longer needed after platform setup.
+
+    Runs *after* platform setup so surviving entities (area offsets, per-device
+    diagnostics) have already re-attached to the hub or their new area device.
+    """
+    config: dict[str, object] = {**entry.data, **entry.options}
+    expected_areas = (
+        _expected_area_ids(hass, config) if _expose_area_climates(config) else set()
+    )
+    expected_identifiers = {
+        (DOMAIN, area_device_identifier(entry.entry_id, aid)) for aid in expected_areas
+    }
+    area_prefix = f"{entry.entry_id}_area_"
+    device_reg = dr.async_get(hass)
+    for device in dr.async_entries_for_config_entry(device_reg, entry.entry_id):
+        if any(
+            domain == DOMAIN
+            and ident.startswith(area_prefix)
+            and (domain, ident) not in expected_identifiers
+            for domain, ident in device.identifiers
+        ):
+            device_reg.async_remove_device(device.id)
 
 
 async def async_remove_entry(
@@ -135,11 +214,20 @@ async def async_setup_entry(
     """Set up Climate Orchestrator from a config entry."""
     _async_remove_retired_entities(hass, entry)
     coordinator = SmartClimateCoordinator(hass, entry)
+    hub_device = dr.async_get(hass).async_get_or_create(
+        config_entry_id=entry.entry_id,
+        identifiers={(DOMAIN, entry.entry_id)},
+        name=DEFAULT_TITLE,
+        manufacturer=MANUFACTURER,
+        model=MODEL,
+    )
+    coordinator.hub_device_id = hub_device.id
     await coordinator.async_load_mpc()
     await coordinator.async_config_entry_first_refresh()
     entry.runtime_data = coordinator
 
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
+    _async_remove_orphan_area_devices(hass, entry)
     entry.async_on_unload(entry.add_update_listener(_async_reload_entry))
     return True
 

@@ -1,176 +1,167 @@
 # How it controls
 
-This chapter explains the control loop from a user's point of view: what the two
-setpoints mean, how a device decides to engage and release, and what happens on
-every cycle. For the architecture and the maths behind it, see the
-[developer guide](../internals/control-model.md).
+This page explains what the two setpoints mean, when a device starts and stops, and
+what happens in each control cycle. For the design and the maths, see the
+[control model](../internals/control-model.md).
 
-## Two setpoints, not one
+## Two setpoints
 
-A normal thermostat has a single target and flips a heater on and off around it.
-Climate Orchestrator uses a **band** with two edges:
+A normal thermostat has one target. Climate Orchestrator uses a **band** with two
+edges:
 
-- a **heat setpoint** — the bottom of the band; drop below it and heating engages.
-- a **cool setpoint** — the top of the band; rise above it and cooling engages.
+- **Heat setpoint:** the bottom of the band. Below it, heating starts.
+- **Cool setpoint:** the top of the band. Above it, cooling starts.
 
-Between the two is a **neutral zone** where nothing runs. That gap keeps the
-radiators and the AC from fighting (one heating while the other cools the same
-air), so you can leave both heating and cooling armed all year and the system
-does whichever the room needs, or nothing. Each preset (Home / Away / Sleep) is a
-pair of these setpoints, editable live.
+Between the two edges nothing runs. This **neutral zone** stops the radiators and the
+AC from working against each other, so you can leave heating and cooling enabled all
+year. Each preset (Home, Away, Sleep) is one pair of setpoints, and you can edit both.
 
-If you've configured only one kind of device the thermostat adapts: TRVs with no
-AC become a plain **heat / off** thermostat with a single setpoint, and an AC
-with no TRVs becomes **cool / off** — no inert second handle. (Turning on **AC
-heating assist** makes an AC count as heat-capable, so an AC-only setup then
-presents the full heat/cool band — a reversible heat pump.)
+With only one kind of device, the thermostat has one setpoint. TRVs without an AC give
+a **heat / off** thermostat. An AC without TRVs gives a **cool / off** thermostat. If
+your AC is a heat pump, turn on **AC heating assist** to get the full heat/cool band.
 
-## Two temperatures, asymmetric trigger
+## When a device starts and stops
 
-For each device, Climate Orchestrator looks at two temperatures: the device's *own room*
-and the *whole-home average*.
+For each device, Climate Orchestrator looks at two temperatures: the device's *own
+room* and the *whole-home average*.
 
-- **To start:** *either* temperature crossing an edge is enough. A cold bedroom
-  turns on its own radiator; a house that's warm on average can switch on the AC
-  in a room that's only borderline.
-- **To stop:** *both* have to be back at target before the device backs off.
+- **To start,** *one* of them must cross an edge. A cold bedroom starts its own
+  radiator. If the home average is too warm, the AC can also start in a room that is
+  still just inside the band.
+- **To stop,** *both* must be back at target.
 
-By default the home average is computed over the area sensors of rooms that
-have managed devices. If you'd rather it reflect the *entire* home (or a
-specific sensor you trust), pick your own **whole-home average temperature /
-humidity sensors** in the integration options — they replace the computed
-average wherever it's used. If an override sensor goes unavailable or stale,
-the computed average quietly stands in, and the **Home average source**
-diagnostic shows where the values are coming from (`external`, `computed`,
+This difference stops a device from switching on and off for small changes in the
+readings.
+
+By default, the home average uses the area sensors of all rooms with managed devices.
+You can select your own **whole-home average temperature / humidity sensors** in the
+integration options instead, for example to include rooms without managed devices. If
+such a sensor is unavailable or stale, the calculated average replaces it. The **Home
+average source** diagnostic shows which one is in use (`external`, `computed`,
 `fallback`, or `mixed` when temperature and humidity differ).
 
-Don't want the home average influencing rooms at all? Turn off the **Home
-average trigger** switch and every room runs purely on its own sensor (see the
-[reference](../reference/entities.md)).
-
-This "eager on, reluctant off" asymmetry prevents short-cycling on small sensor
-fluctuations.
+To control each room from its own sensor only, turn off the **Home average trigger**
+switch (see the [reference](../reference/entities.md)).
 
 ## Where it aims
 
-When heating, Climate Orchestrator drives to **just past the heat setpoint** — the heat
-setpoint plus the **Switching tolerance** (0.3 °C by default) — and stops.
-Cooling mirrors it: down to just past the cool setpoint. Rooms settle at the
-efficient end of the band: the cool end in winter, the warm end in summer. The
-small overshoot past the edge also gives the anti-short-cycling its margin.
+Heating continues to just above the heat setpoint: the setpoint plus the **Switching
+tolerance** (0.3 °C by default). Cooling continues to just below the cool setpoint. A
+room thus stays near the heat setpoint in winter and near the cool setpoint in summer,
+which uses the least energy.
 
-One band still doesn't suit every room equally — a per-area **band offset**
-number can run a single room warmer or cooler than the rest; see
-[Per-area band offsets](comfort-features.md#per-area-band-offsets).
+To make one room warmer or cooler than the others, use its **room thermostat** or its
+**band offset** number. The room thermostat can also turn the room off or boost it. See
+[Per-area band offsets](comfort-features.md#per-area-band-offsets) and
+[Climate entities](../reference/entities.md#climate-entities).
 
-## Feels-like, not just the number (Comfort index)
+## Feels-like temperature (Comfort index)
 
-With **Comfort index targeting** on (default), the room and home temperatures are
-converted to a humidity-adjusted "feels-like" (apparent) temperature before they
-meet the band, so a muggy room is treated as warmer than the bare number. Cooling
-then engages a little earlier in humid weather and a little later in dry weather.
-**Comfort humidity influence** scales how strongly humidity counts (`0` = ignore
-it, `1` = full feels-like, `>1` = amplify). A separate **dew-point guard** can put
-the AC in dry mode when humidity is high.
+With **Comfort index targeting** on (default), control uses a "feels-like" temperature
+that includes humidity. A humid room counts as warmer than its sensor reading, so
+cooling starts a little earlier in humid weather and a little later in dry weather.
+**Comfort humidity influence** sets how much humidity counts: `0` ignores it, `1` is
+the full feels-like temperature, and more than `1` increases the effect. A separate
+**dew-point guard** can run the AC in dry mode when the humidity is high.
 
-No humidity sensors? Nothing breaks — the switch expresses *intent*, not a
-requirement. Every consumer falls back to the plain dry-bulb temperature when
-humidity is missing, and it degrades per room: a room with a humidity sensor
-is judged on its feels-like value, a room without one on dry-bulb. Without any
-humidity at all you simply get an ordinary dry-bulb thermostat: the *Home
-feels-like temperature* sensor reads `unknown` and the dew-point guard never
-engages. The moment a humidity sensor appears in an area, the comfort index
-starts applying there — no toggling needed.
+You can leave this switch on without humidity sensors. A room without one uses its
+plain temperature, and the other rooms use feels-like. If no humidity reading exists at
+all, the *Home feels-like temperature* sensor shows `unknown` and the dew-point guard
+does not run. When you add a humidity sensor to an area, that area starts to use
+feels-like with no other change.
 
 ## Manual override takeover
 
-Someone turns a radiator dial or points the AC remote — and most orchestrators
-silently fight them back within a minute. Climate Orchestrator notices instead:
-a device that *was* at its commanded state and then moved away (in mode, or in
-target setpoint by at least one device step) without a command from us was
-adjusted by a human (or an external automation), and the orchestrator **stands
-back from that device** for the **Manual override duration** (default 60 min,
-`0` disables the takeover).
+If you turn the dial on a radiator or use the AC remote, Climate Orchestrator does not
+change the device back. It leaves that device alone for the **Manual override
+duration** (default 60 min, `0` disables this).
 
-A change in the first 30 seconds after a command does not count, because battery
+A change counts as manual if the device was at its commanded state and then moved away
+from it without a command from the integration. The change must be in the mode, or in
+the target by at least one step of the device. A change by another automation counts
+too. A change in the first 30 seconds after a command does not count, because battery
 TRVs can report old values late.
 
-While a device is overridden it receives no commands at all, its MPC learning
-pauses (so the model isn't poisoned by samples it can't explain), and the
-*HVAC action reason* sensor reports `Paused — manual override` for it (the
-device's action sensor carries the remaining minutes). The override ends when
-the timer runs out, when the device drops offline, when **frost protection**
-needs it (safety always punches through), or the moment you touch the
-whole-home thermostat — changing the preset, mode, or setpoints means "I'm in
-charge again" and reasserts control over *every* device at once. Each start
-and end is also announced as a
-[bus event](services-automations.md#events).
+During an override:
+
+- the device gets no commands;
+- its MPC learning stops, because the model cannot explain these samples;
+- the *HVAC action reason* sensor shows `Paused — manual override`, and the action
+  sensor of the device shows the remaining minutes.
+
+The override ends when the time is up, when the device goes offline, or when **frost
+protection** needs the device. It also ends when you change the preset, mode or
+setpoints on the whole-home thermostat (all devices) or on the room thermostat (that
+room only). Each start and end is a [bus event](services-automations.md#events).
 
 ## Safety guards
 
-Layered over the decision, highest priority first: **frost protection** (force
-heat if a room is freezing — overrides everything, even an open window) →
-**window open** (a window/door open in a room stops that room's heating/cooling,
-after an optional grace delay — though a portable AC can ignore *its own* room's
-vent window via **AC ignores open windows**, while still stopping for a window
-open in another room) → device capability (a radiator can't cool; an AC
-only heats if allowed) → **outdoor gating** (don't heat when it's mild out or cool
-when it's cool out).
+Guards can override the decision. The first one that applies wins:
+
+1. **Frost protection** heats a room that is below the frost temperature, also if a
+   window is open or the room is turned off. It uses radiator valves only.
+2. **Room off** stops all devices in a room that you turned off.
+3. **AC drain protection** stops the AC when its condensate tank is full.
+4. **Window open** stops the devices in a room with an open window or door, after an
+   optional delay. With **AC ignores open windows** on, a portable AC ignores the
+   window in *its own* room, but still stops for one in another room.
+5. **Device capability:** a radiator cannot cool, and an AC heats only with **AC
+   heating assist** on.
+6. **Outdoor gating** blocks heating in mild weather and cooling in cool weather.
+
+!!! warning
+
+    Frost protection does not run while the whole-home thermostat is **Off**. To
+    protect an empty home, use the **Away** preset instead of **Off**.
 
 ## Each cycle, step by step
 
-Climate Orchestrator re-evaluates whenever a relevant sensor changes (plus a
-periodic safety check). A device under a
-[manual takeover](#manual-override-takeover) is left alone entirely (unless
-frost protection punches through); for every other managed device:
+A cycle runs when a relevant sensor changes, and at least once a minute. Devices under a
+[manual override](#manual-override-takeover) are skipped, unless frost protection needs
+them. For every other device, the cycle does these steps:
 
-1. **Read the room** — the device's area temperature/humidity and the home
-   average, as feels-like values when Comfort index targeting is on. An area
-   sensor that has stopped reporting (older than the **Sensor staleness
-   timeout**) is treated as missing and the home average is used instead.
-2. **Place it against the band**, after any adaptive-comfort shift: below the heat
-   setpoint → wants heat; above the cool setpoint → wants cooling; between →
-   content.
-3. **Decide, with memory** — apply the eager-on / reluctant-off rule, remembering
-   what the device was already doing, and settle on heat, cool, or idle.
-4. **Run the safety guards** — any can override the decision (order above).
-5. **Send the smallest possible command** — anything that wouldn't change the
-   device is skipped, to keep the radios quiet and the logs clean.
+1. **Read** the temperature and humidity of the area and the home average. A sensor
+   that has not reported for longer than the **Sensor staleness timeout** counts as
+   missing, and the home average replaces it.
+2. **Compare** the readings with the band. Below the heat setpoint the room needs heat,
+   and above the cool setpoint it needs cooling.
+3. **Decide** on heat, cool or idle. The decision includes what the device already does,
+   because the rules to start and to stop are different.
+4. **Apply the guards** in the order above.
+5. **Send only the changes.** If the device already has the correct state, it gets no
+   command.
 
 ## Examples
 
-All scenarios assume the **Home** preset (heat 20.5 °C / cool 24.5 °C) and
-default settings.
+All examples use the **Home** preset (heat 20.5 °C, cool 24.5 °C) and default settings.
 
-**A humid living room calls in the AC.**
-The living room reads 23.8 °C — under the cool edge — but it's muggy, and the
-[comfort index](#feels-like-not-just-the-number-comfort-index) treats it as
-~24.8 °C. That's over the edge, so the AC engages, commanded a setpoint *below*
-the cool target so the room (not the AC's own sensor) is what reaches it.
+**A humid living room starts the AC.**
+The living room reads 23.8 °C, which is below the cool setpoint. The room is humid, so
+the [comfort index](#feels-like-temperature-comfort-index) treats it as about
+24.8 °C, and the AC starts. The AC gets a setpoint below the cool target, so that its
+own sensor does not stop it too early.
 
-**One hot room pulls in a comfortable one.**
-The bedroom sits at 24.1 °C — fine on its own — but a hot kitchen has pushed
-the *home average* over the cool edge. The OR-trigger engages the bedroom's AC
-too; each room then releases individually as it cools past the target. Flip the
-**Home average trigger** switch off and the bedroom would stay out of it.
+**One hot room also cools a comfortable room.**
+The bedroom is at 24.1 °C and does not need cooling. A hot kitchen moves the *home
+average* above the cool setpoint, so the AC in the bedroom starts too. Each room stops
+when it is cool enough. With the **Home average trigger** switch off, the bedroom AC
+would not start.
 
-**A window opens mid-heat-up.**
-The study is heating toward 20.8 °C when a window opens. With a **Window open
-delay** of 5 minutes, a quick airing changes nothing; if the window stays open
-past the delay, that room's TRV stands down (the rest keep heating) and resumes
-when it closes. If the room ever fell below the frost-protection temperature
-(7 °C default), heating would override the open window.
+**A window opens while a room heats up.**
+The study heats toward 20.8 °C when a window opens. With a **Window open delay** of 5
+minutes, a short airing changes nothing. If the window stays open longer, the TRV in
+that room stops until the window closes. The other rooms continue. If the room goes
+below the frost temperature (7 °C by default), it heats again, also with the window
+open.
 
-**Muggy but not hot: dry mode.**
-The bedroom reads 24.0 °C at 90 % humidity — under the cool edge, so no cooling
-demand — but the dew point is over the 16 °C threshold. The dew-point guard
-runs the AC's **dry** mode until the air dries out, without overcooling.
+**Humid but not hot: dry mode.**
+The bedroom reads 24.0 °C at 90 % humidity. It does not need cooling, but the dew point
+is above the 16 °C threshold. The dew-point guard runs the AC in **dry** mode until the
+air is dry enough.
 
-**Mild evening, nothing to do.**
-Outdoor reads 14 °C with **outdoor-temperature gating** on: cooling is gated
-off entirely (outdoor below 16 °C — a stray hot reading can't start the AC),
-heating stays allowed, and with every room inside the band every device idles.
-The cycle still runs each minute, re-asserting offsets and feeding the MPC
-history.
+**A mild evening.**
+It is 14 °C outside and **outdoor temperature gating** is on. Cooling is blocked,
+because it is colder than 16 °C outside. Heating is allowed, but every room is inside
+the band, so all devices are idle.
 
 Next: [Comfort features](comfort-features.md)

@@ -37,7 +37,7 @@ from .repairs import command_ignored_issue
 from .settings import clamped_number_value
 
 if TYPE_CHECKING:
-    from collections.abc import Iterable
+    from collections.abc import Collection, Iterable
 
     from homeassistant.core import (
         Context,
@@ -248,10 +248,13 @@ class DeviceSupervisor:
         devices: dict[str, DeviceRuntime],
         reason: str,
         *,
+        entity_ids: Collection[str] | None = None,
         context: Context | None = None,
     ) -> None:
-        """End every active override (the user reasserted whole-home intent)."""
+        """End active overrides (whole-home when ``entity_ids`` is ``None``)."""
         for entity_id, runtime in devices.items():
+            if entity_ids is not None and entity_id not in entity_ids:
+                continue
             if runtime.override_until is not None:
                 self.end_override(entity_id, runtime, reason, context=context)
 

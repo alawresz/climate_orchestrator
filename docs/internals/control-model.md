@@ -1,31 +1,29 @@
 # Control model
 
-The control law is built from pure, separately tested functions: a two-setpoint
-band, an asymmetric latched hysteresis, a humidity-aware comfort index, a
-heat/cool arbiter, and a set of layered guards.
+The control law consists of pure functions with their own tests: a band with two
+setpoints, a hysteresis with different rules to start and to stop, a comfort index, and
+guards.
 
 ## Two setpoints: the heating/cooling band
 
-The whole-home entity is a `heat_cool` climate that exposes **two setpoints**
-via `TARGET_TEMPERATURE_RANGE`: a low handle = **heating edge** `T_heat` and a
-high handle = **cooling edge** `T_cool`. Together they define the band:
+The master is a `heat_cool` climate entity with two setpoints
+(`TARGET_TEMPERATURE_RANGE`): the **heating edge** `T_heat` and the **cooling edge**
+`T_cool`.
 
-- **Heat** when measured `< T_heat`; **cool** when measured `> T_cool`.
-- **Neutral zone:** `T_heat ≤ measured ≤ T_cool` → no actuation. The gap
-  between the edges structurally prevents simultaneous heat+cool demand.
-- The hysteresis "target" `T` (the release reference below) is the band
-  midpoint `(T_heat + T_cool) / 2`.
+- **Heat** when the measured value is `< T_heat`, and **cool** when it is `> T_cool`.
+- **Neutral zone:** when `T_heat ≤ measured ≤ T_cool`, nothing runs. Heating and cooling
+  thus cannot be necessary at the same time.
+- `T` is the middle of the band, `(T_heat + T_cool) / 2`. It is a limit for the control
+  targets below.
 
-Presets set both edges (see [Presets](#presets)); a manual `set_temperature`
-sets the two handles directly. (Earlier drafts used a single target + a
-`deadband` number to derive the edges; the two-setpoint model supersedes it and
-the `deadband` entity was removed.)
+A preset sets both edges (see [Presets](#presets)). `set_temperature` sets them
+directly.
 
-## Asymmetric latched hysteresis (the core trigger law)
+## Hysteresis: start on one reading, stop on two
 
-For each managed device, let `x_local` be its area value and `x_home` the home
-average, both as **comfort-adjusted** temperatures (next section). Define the
-control targets, each capped at the midpoint `T` so they can't cross:
+For each device, `x_local` is the value of its area and `x_home` is the home average.
+Both are comfort-adjusted temperatures (see [Comfort index](#comfort-index-humidity-use)).
+The control targets are limited to `T`, so they cannot cross:
 
 ```
 T_cool_target = max(T_cool − tolerance, T)
@@ -48,7 +46,7 @@ STAY ON until (x_local ≥ T_heat_target  AND  x_home ≥ T_heat_target)
         OR    x_local ≥ T_cool − release_offset
 ```
 
-As a per-device state machine:
+As a state machine per device:
 
 ```mermaid
 flowchart LR
@@ -61,85 +59,62 @@ flowchart LR
     COOL -- "local AND home ≤ T_cool_target<br>or local ≤ T_heat + release_offset" --> OFF
 ```
 
-Properties of this law (`control/hysteresis.py`, pure):
+Notes on `control/hysteresis.py`:
 
-- A device **engages at the trigger edge** and drives to `edge ± tolerance`
-  (the control target), so rooms settle just inside the comfort edge (the
-  efficient end of the band) rather than at the midpoint. The same setpoint is
-  what's commanded to the device (see
-  [Device control](device-control.md)).
-- `tolerance` is a configurable `number` entity (default 0.3 K). The
-  engage-at-edge / release-past-edge gap *is* the anti-short-cycle hysteresis,
-  so jitter at an edge can't toggle a device and a minimum on/off gap holds
-  even for a narrow band. Capping the targets at the midpoint keeps heat/cool
-  from fighting.
-- `release_offset` is a configurable `number` entity (default 0.5 K): a
-  secondary early-out that stops cooling once a room has dropped near the
-  heating regime (and vice-versa), preventing a device from dragging its room
-  across the neutral zone.
-- The OR-to-engage / AND-to-release asymmetry makes the system eager to respond
-  to a hot/cold room or a hot/cold house, but conservative to disengage — which
-  suppresses short-cycling. (The `home_average_trigger` switch, default on, can
-  disable the home-average side entirely so each room engages/releases on its
-  own reading only.)
-- Per-device demand state is latched in coordinator state so hysteresis
-  survives cycles. All of a device's mutable bookkeeping — the demand latch,
-  last command, AC-setpoint throttle state, MPC controller, last valve
-  fraction, bias integral, and runtime samples — lives on a single per-device
-  `DeviceRuntime` object (`coordinator.py`), so init and cleanup are atomic.
+- A device starts at the edge and continues to `edge ± tolerance`. This gap prevents
+  short cycles, also in a narrow band. The device gets the same value as its setpoint
+  (see [Device control](device-control.md)).
+- `tolerance` is a `number` entity (default 0.3 K).
+- `release_offset` is a `number` entity (default 0.5 K). It stops a device before it
+  moves its room through the neutral zone to the opposite edge, for example when the
+  home average keeps the AC on in a room that is already cool.
+- With the `home_average_trigger` switch off, only `x_local` counts.
+- The demand state of each device stays in the coordinator between cycles. All data of
+  one device is in one `DeviceRuntime` object (`coordinator.py`): demand, last command,
+  AC throttle, MPC controller, last valve position, bias integral and runtime samples.
 
-### Per-area band offset
+### Per-area band offset and room climate projection
 
-One **per-area band offset** number (`area_offset_<area_id>`, °C, range
-±`AREA_BAND_OFFSET_LIMIT`) is created for each area that contains a managed
-device. A positive offset shifts that area's whole band up — the room runs
-warmer (heats sooner, releases later); negative runs it cooler. It's applied in
-the engine by subtracting the offset from the area's *local* effective reading
-only (clamped to `[MIN_TEMP, MAX_TEMP]`), never the home average — so it biases
-just that room without distorting the whole-home OR-trigger. The setpoint sent
-to the device and the MPC target move by the same offset. Without that, a TRV
-closes at the unshifted target while the engine still asks for heat.
+Each area with a managed device has a **band offset** number (`area_offset_<area_id>`, in
+°C, limited to ±`AREA_BAND_OFFSET_LIMIT`). A positive offset makes the room warmer. The
+engine subtracts the offset from the *local* reading only and limits the result to
+`[MIN_TEMP, MAX_TEMP]`. The home average does not change. The device setpoint and the MPC
+target move by the same offset. Without that, a TRV closes at the unshifted target while
+the engine still asks for heat.
+
+With **Expose per-room climate entities** on (default, see
+[ADR-0011](../decisions/0011-per-area-climate-entities.md)), each area has a
+`SmartClimateAreaClimateEntity`. It shows `master_display_band + offset`. When the user
+changes the target, `control.numeric.compute_area_offset` calculates the new offset from
+the displayed edges of the master. These edges already include the adaptive cooling
+shift, so the shift does not become part of the offset. If one of two setpoints moves,
+both edges move by that amount.
 
 ## Comfort index (humidity use)
 
-Control runs off a **feels-like** temperature rather than raw dry-bulb, when
-humidity is available:
+If humidity is available, control uses a **feels-like** temperature:
 
-- **Formula — Apparent Temperature (AT).** The Australian Bureau of Meteorology
-  AT: `AT = T + 0.33·e − 0.70·ws − 4.00`, where `e` is water-vapour pressure
-  from `T` and RH and `ws` is wind speed (0 indoors → `AT = T + 0.33·e − 4.00`).
-  Unlike the US Heat Index it's a single continuous function across the whole
-  indoor range, covering both heating and cooling with no branching. Higher
-  humidity pushes AT up (cool earlier / longer); the humidity contribution is
-  small at low temperatures, so heating stays near dry-bulb. It is used on the
-  *actual* RH (no rebaselining) — that matches how a person experiences the
-  room.
-- Because AT can differ noticeably from the dry-bulb number a user sets, the
-  whole-home AT is **surfaced as its own sensor**
-  (`home_feels_like_temperature`) next to the plain average, so it's visible
-  *why* the thermostat is running when the dry-bulb reading looks fine.
-- Implementation (`control/comfort.py`, pure): `vapour_pressure`,
-  `apparent_temperature`, `dew_point`, and `effective_temperature`.
-  `effective_temperature` **blends dry-bulb toward AT by a configurable
-  influence**: `effective = T + k·(AT − T)`, where `k` is the
-  `comfort_humidity_influence` number (default 1.0 → full AT; `0` → dry-bulb,
-  i.e. humidity ignored; `>1` amplifies). It returns dry-bulb when comfort is
-  off or humidity is missing. `effective_temperature` feeds `x_local`/`x_home`
-  in the trigger law (the engine threads `k` via
-  `GlobalInput.comfort_influence`); the `home_feels_like_temperature` sensor
-  and the climate entity's `current_temperature` use the same blended value, so
-  the displayed feels-like always matches what control judges against. A
-  `switch` (`comfort_index_targeting`) disables comfort targeting and falls
-  back to dry-bulb.
+- **Formula.** The Apparent Temperature (AT) of the Australian Bureau of Meteorology:
+  `AT = T + 0.33·e − 0.70·ws − 4.00`. `e` is the water-vapour pressure from `T` and RH.
+  `ws` is the wind speed, which is 0 indoors. The US Heat Index has different formulas
+  for different ranges, but AT is one continuous function for heating and cooling. At
+  low temperatures the effect of humidity is small.
+- **Influence.** `effective = T + k·(AT − T)`, where `k` is the
+  `comfort_humidity_influence` number (default 1.0). `0` ignores humidity. The result is
+  the dry-bulb temperature if the `comfort_index_targeting` switch is off or humidity is
+  missing.
+- **Display.** The `home_feels_like_temperature` sensor and the `current_temperature` of
+  the climate entity use the same value as control. The user can thus see why a device
+  runs when the plain reading looks normal.
+
+The functions are in `control/comfort.py`: `vapour_pressure`, `apparent_temperature`,
+`dew_point` and `effective_temperature`.
 
 ### Adaptive cooling comfort (opt-in)
 
-An optional, *cooling-only* relaxation of the cool edge driven by the outdoor
-temperature. A running-mean outdoor temperature (exponential smoother, ~1-day
-time constant, persisted) is compared against an **onset** = `cool_edge + bias`
-(`adaptive_cooling_comfort_onset_bias`, default +1 K). The cool edge then rises
-by a smooth **saturating** amount of the outdoor *excess* over that onset,
-capped at `adaptive_cooling_comfort_max_shift` (default 2 K):
+This feature moves the cool edge up when it is hot outside. It compares a running mean of
+the outdoor temperature (RMOT, time constant about 1 day, persisted) with an **onset**,
+`cool_edge + bias`:
 
 ```
 excess     = max(0, RMOT − (cool_edge + bias))
@@ -147,147 +122,119 @@ cool_shift = max_shift · (1 − exp(−excess / response))
 adaptive_cool = cool_edge + cool_shift
 ```
 
-`adaptive_cooling_comfort_response` (default 5 K) is the characteristic degrees
-of excess for ~63% of the cap, so a larger value gives a gentler ramp; the
-curve starts at zero at the onset, rises with an ever-decreasing slope, and
-asymptotically approaches (never reaches) the cap — no jump, no hard plateau.
-The **heat edge is never touched**, so a device is never driven harder than the
-preset, and nothing shifts when it's milder outside than the onset.
+| Number                                | Default | Effect                                         |
+| ------------------------------------- | ------- | ---------------------------------------------- |
+| `adaptive_cooling_comfort_onset_bias` | +1 K    | where the shift starts                         |
+| `adaptive_cooling_comfort_response`   | 5 K     | the excess at which 63% of the maximum applies |
+| `adaptive_cooling_comfort_max_shift`  | 2 K     | the maximum, which the curve never reaches     |
 
-This replaced an earlier EN 16798 neutral-referenced model whose warm-leaning
-neutral (≈24.4 °C at `T_rm`=17) raised the cool edge even at mild outdoor
-temperatures — exactly the behaviour we wanted gone (relaxing cooling only when
-it's genuinely hot out). Pure functions in `control/adaptive_comfort.py`. The
-shifted band is *always computed* (surfaced via the `adaptive_cool_setpoint`
-sensor for preview — there's no heat-setpoint sensor since the heat edge never
-moves) but only *applied* to control when the `adaptive_cooling_comfort` switch
-is on. `running_mean_outdoor_temperature` is exposed as a diagnostic sensor.
+The heat edge never moves. The formula replaced a model from EN 16798, which moved the
+cool edge up in mild weather too.
 
-### Dew-point guard (safety trigger)
+The shifted edge is always calculated, and the `adaptive_cool_setpoint` sensor shows it.
+Control uses it only if the `adaptive_cooling_comfort` switch is on. The code is in
+`control/adaptive_comfort.py`.
 
-Independently of the temperature band, if the area dew point exceeds a
-configurable threshold (`number`, default 16 °C), the guard can (a) request the
-AC `dry` mode and/or (b) flag a binary sensor for automations. Pure function
-`dew_point(temp_c, rh_pct)`; a toggle entity enables/disables it.
+### Dew-point guard
+
+If the dew point of an area is above the threshold (`number`, default 16 °C) and its AC is
+not cooling, the guard runs the AC in `dry` mode. A binary sensor shows this state. A
+switch turns the guard on or off.
 
 ## Heat/cool coordination
 
-A single arbiter (`control/engine.py`) decides the whole-home `hvac_action`
-each cycle:
+In each cycle, `control/engine.py: decide` returns one decision per device. The first
+rule that applies wins:
 
-1. Compute per-device heating and cooling demand via the trigger law above.
-2. Global guards in priority order: **window-open** (suppress the affected
-   area — detected automatically from `window`/`door`/`opening`/`garage_door`
-   `binary_sensor`s in the device's area, after an optional grace delay; see
-   below; **coolers can be exempted** via `ac_ignore_window` for a
-   portable/exhaust-hose split that needs its window open to vent — heaters are
-   never exempted), **frost protection** (force heating if any area below frost
-   temp, overrides everything), **AC drain protection** (cooler-only — hold the
-   AC off, cooling *and* dry-mode, once the configured condensate drain / tank-
-   full sensor has been on for the grace window; reason `drain_full`),
-   **outdoor-temp gating** (next section).
-3. Mutual exclusion: a device cannot heat and cool simultaneously; the neutral
-   deadband normally guarantees this, and the arbiter asserts it as an
-   invariant (unit-tested).
-4. Build each device's command (`devices/command.py`) and dispatch it through
-   that device's `ClimateAdapter`.
+1. **Master off** (`master_off`): all devices are idle. No guard below runs, and this
+   includes frost protection.
+2. **Unavailable device** (`unavailable`): idle.
+3. **Frost protection** (`frost_protection`): a heater runs if the plain temperature of
+   its area is below the frost temperature.
+4. **Room off** (`room_off`): idle if the climate entity of the area is off.
+5. **AC drain protection** (`drain_full`, ACs only): idle, without cooling and dry mode,
+   if the drain sensor has been on for longer than the grace period.
+6. **Window open** (`window_open`): idle, see [below](#window-open-grace-delay). With
+   `ac_ignore_window`, an AC ignores the window in its own area.
+7. **Demand** from the hysteresis above, limited to what the device can do.
+8. **[Outdoor gating](#outdoor-temp-gating)** can block the demand.
+9. **Dew-point guard**: dry mode for an AC that is not cooling.
 
-**AC heating assist.** Radiators own heating by default. If the
-`ac_heating_assist` toggle is on and an AC supports `heat`, the arbiter may
-also command that AC to heat — configurable as *supplement* (engage when an
-area's heating demand persists and its radiators are saturated) or *substitute*
-(areas with an AC but weak/no TRV coverage). Still bound by the single-target
-band and the heat/cool mutual-exclusion invariant.
+A device cannot heat and cool at the same time, and a unit test checks this. The
+coordinator then builds the command (`devices/command.py`) and sends it with the
+`ClimateAdapter` of the device.
+
+**AC heating assist.** By default, only radiators heat. With the `ac_heating_assist`
+switch on, an AC with a `heat` mode follows the same heating demand as a radiator.
 
 ## Outdoor-temp gating
 
-Outdoor temperature comes from a **user-selected outdoor sensor** (e.g. simply
-point this at the AC's outdoor-temperature sensor), with an optional
-**weather-entity forecast** as the only fallback. Behaviour (toggle entity):
+The outdoor temperature comes from the outdoor sensor that the user selects. Without a
+sensor, there is no gating. With the switch on:
 
-- Suppress **heating** when outdoor ≥ `heat_off_outdoor` threshold.
-- Suppress **cooling** when outdoor ≤ `cool_off_outdoor` threshold.
-
-Gating is symmetric by design: both the heating and the cooling path are
-outdoor-aware.
+- **heating** is blocked when outdoor ≥ `heat_off_outdoor`;
+- **cooling** is blocked when outdoor ≤ `cool_off_outdoor`.
 
 ## Window-open grace delay
 
-The window-open guard is debounced by a configurable **Window open delay**
-(`number`, minutes; default `0` = stop immediately). When an area's window
-opens, the window monitor records the open timestamp; the guard only
-suppresses
-that area's heating/cooling once the window has stayed open for at least the
-delay, so a brief airing doesn't interrupt an in-progress heat-up.
+The guard finds the `window`, `door`, `opening` and `garage_door` binary sensors in the
+area of the device. **Window open delay** (`number`, in minutes, default `0`) sets how
+long a window can be open before the guard stops the devices.
 
-The rule itself is a pure predicate (`control/window.py`,
-`window_suppresses(raw_open, opened_at, now, delay)`), which keeps it
-trivially unit-testable; the stateful side — per-area open timestamps, their
-eviction when areas change, and the recheck timer — lives in `windows.py`'s
-`WindowMonitor`. To avoid waiting for the next keepalive, opening a window
-schedules a one-shot `async_call_later` refresh that re-runs control right
-when the delay elapses (one timer, earliest deadline wins). Frost protection
-still overrides an open window regardless of this delay.
+The rule is a pure function
+(`control/window.py: window_suppresses(raw_open, opened_at, now, delay)`). The state is in
+`WindowMonitor` (`windows.py`): the time when each area opened, and one timer that starts
+a cycle at the end of the shortest delay.
 
 ## Presets
 
-Presets are first-class and persisted. The active comfort **band is defined
-directly by its two edges** — heat below the lower edge, cool above the upper
-edge, neutral between:
+A preset is a heating edge and a cooling edge:
 
-| Field | Meaning                                      | Exposed as                                      |
-| ----- | -------------------------------------------- | ----------------------------------------------- |
-| `min` | lower band edge — heat when measured < `min` | `number.climate_orchestrator_preset_<name>_min` |
-| `max` | upper band edge — cool when measured > `max` | `number.climate_orchestrator_preset_<name>_max` |
+| Edge   | Meaning                               | Entity                                                    |
+| ------ | ------------------------------------- | --------------------------------------------------------- |
+| `heat` | heat when the measured value is below | `number.climate_orchestrator_preset_<name>_heat_setpoint` |
+| `cool` | cool when the measured value is above | `number.climate_orchestrator_preset_<name>_cool_setpoint` |
 
-So `min`/`max` *are* the heating and cooling thresholds; the
-single-target+deadband form is just the manual equivalent (`min = T − d`,
-`max = T + d`).
+The presets are `Away`, `Home` and `Sleep`. A manual temperature change on the climate
+entity changes to the `manual` preset, which keeps the edges that the user set. With only
+one kind of device, one edge changes. All edges stay after a restart.
 
-**Default presets:** `Away`, `Home`, `Sleep` (edge values configurable).
-Selecting a preset applies its edges; a manual temperature set on the climate
-entity switches to a "manual" band derived from the single target + deadband
-and remembers the last preset. All preset edges are `number` entities that
-persist across restarts (RestoreEntity / coordinator store).
-
-The offering is narrowed by the **Presets** multi-select in the config/options
-flow: only selected presets appear in `preset_modes` and get setpoint numbers
-(deselected presets' registry entries are pruned at setup), `manual` is always
-last. Restoring (or defaulting to) a preset that is no longer selected falls
-back to `home`, else `manual`.
+The **Presets** field in the config flow selects which presets exist. The numbers of the
+other presets are removed at setup. `manual` is always the last entry. If the preset to
+restore is not selected, the entity uses `home`, or `manual` if `home` is not selected.
 
 ### Boost
 
-`boost` is an override preset, not a stored band: while active,
-`_base_band_edges` derives the band from the *previous* preset's edges with
-the demanded edge pushed by the **Boost offset** number. The direction is
-resolved once at activation (single-purpose setups can only go one way;
-heat_cool picks the side of the band midpoint the home average sits on) and
-held, so a heat boost can't flip into cooling as the room warms past the
-midpoint. A timer (`async_call_later`, **Boost duration**) reverts to the
-previous preset; the deadline rides in the entity's `boost_until` attribute,
-which RestoreEntity replays so a restart mid-boost re-arms the remaining time
-(or reverts immediately when it expired while down). Everything downstream —
-engine, guards, MPC, AC drive — sees only the boosted band; the adaptive
-cooling-comfort shift is skipped during a boost.
+`boost` has no stored band. `_base_band_edges` takes the edges of the *previous* preset
+and moves one of them by the **Boost offset** number. The direction is set once, at the
+start. A setup with one kind of device has only one direction. A heat/cool setup uses the
+side of the band middle where the home average is. The direction stays fixed, because
+otherwise a heat boost would change to cooling when the room passes the middle.
+
+A timer (`async_call_later`, **Boost duration**) goes back to the previous preset. The end
+time is in the `boost_until` attribute. After a restart, the entity starts the timer for
+the remaining time, or goes back immediately if the time is over. The engine, the guards,
+MPC and the AC control see only the moved band. The adaptive cooling shift is off during a
+boost.
+
+The room entities use the same `control.numeric.push_band_edge` function and timer for one
+area (`follow_master` / `boost`). A room boost does not change the stored `band_offset`.
 
 ### What the climate entity displays vs. controls
 
-To keep the thermostat card consistent with the control loop, the entity shows
-what control actually uses: `current_temperature` is the feels-like (apparent)
-temperature whenever `comfort_index_targeting` is on (else dry-bulb), and
-`target_temperature_high` is the adaptive-comfort-relaxed cool edge whenever
-`adaptive_cooling_comfort` is on (`target_temperature_low`/heat edge is never
-shifted). The *underlying* values are always carried as state attributes —
-`dry_bulb_temperature` (raw home average) and `base_target_temp_low` /
-`base_target_temp_high` (the user-set band).
+The entity shows the values that control uses:
+
+- `current_temperature` is the feels-like temperature if `comfort_index_targeting` is on.
+- `target_temperature_high` is the shifted cool edge if `adaptive_cooling_comfort` is on.
+
+The plain values are always in the attributes `dry_bulb_temperature`,
+`base_target_temp_low` and `base_target_temp_high`.
 
 !!! warning "Reading the base band back"
 
-    The coordinator's `_desired()` reads the **base** band back from those
-    attributes, not from `target_temp_high`; otherwise the displayed
-    (already-shifted) cool edge would be re-shifted every cycle into a runaway.
-    Setting a temperature stores the *base* band, so dragging the cool handle
-    while a shift is active makes it re-snap to `new base + current shift`.
+    `_desired()` in the coordinator must read the **base** band from these attributes, not
+    from `target_temp_high`. Otherwise it would shift the already shifted edge again in
+    every cycle. `set_temperature` also stores the *base* band. If the user moves the cool
+    setpoint while a shift is active, it changes to `new base + current shift`.
 
-Next: [MPC](mpc.md) — the model-predictive valve controller behind `mpc` mode.
+Next: [MPC](mpc.md)

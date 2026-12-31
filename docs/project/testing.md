@@ -1,169 +1,113 @@
 # Testing
 
-The integration is built test-first: pure control math gets exhaustive unit,
-property, snapshot, and mutation tests; the HA-facing glue gets full
-`pytest-homeassistant-custom-component` integration tests.
+The control code has unit, property, snapshot and mutation tests. The Home Assistant code
+has integration tests with `pytest-homeassistant-custom-component`.
 
 ## Layout
 
-`tests/unit/` mirrors the package (`control/`, `control/mpc/`, `devices/`,
-`sensing/`) and holds every pure test, including the cross-module
-property/regression/snapshot suites; `tests/ha/` holds the hass-fixture tests,
-with the Home Assistant fixtures scoped to `tests/ha/conftest.py` (the root
-`tests/conftest.py` carries only shared constants, and the engine-input
-builders shared by the engine/property/regression suites live in
-`tests/unit/control/builders.py`); the hass-side setup helpers
-(TRV-with-number registry setup, desired-state and calibration-mode drivers)
-live in `tests/ha/helpers.py` — which is also the **single point of access
-to coordinator internals**: tests that need to manipulate internal state
-(simulated clocks, injected learned models, store round-trips) go through
-its intention-named accessors (`runtime`, `set_maintenance_clock`,
-`window_timers`, `rmot`, `forecast_cache`, `expire_startup_grace`, ...), never `coordinator._*`
-directly. This is lint-enforced: ruff's `SLF001` (flake8-self) flags private
-access on other objects everywhere — source and tests alike — with
-`helpers.py` the single exempted file. Production refactors may break that
-one helper section, but never the test files themselves. Mutation testing
-targets `tests/unit/` alone
-(`[tool.mutmut] tests_dir`), since those are the tests that kill `control/`
-mutants.
+| Path                             | Content                                                          |
+| -------------------------------- | ---------------------------------------------------------------- |
+| `tests/unit/`                    | Tests without Home Assistant, in the same folders as the package |
+| `tests/unit/control/builders.py` | Functions that build engine inputs                               |
+| `tests/ha/`                      | Tests with the `hass` fixture                                    |
+| `tests/ha/conftest.py`           | Home Assistant fixtures                                          |
+| `tests/ha/helpers.py`            | Setup helpers and access to coordinator internals                |
+| `tests/conftest.py`              | Shared constants                                                 |
 
-## Test plan
+A test must not use `coordinator._*` directly. Use the functions in `tests/ha/helpers.py`
+(`runtime`, `set_maintenance_clock`, `window_timers`, `rmot`, `forecast_cache`,
+`expire_startup_grace` and others). If the coordinator changes, only that file must change.
+The ruff rule `SLF001` checks this, with `helpers.py` as the only exception.
 
-- **Pure-function unit tests** (no HA): comfort index & dew point against
-  reference tables; hysteresis state machine across engage/release/edge
-  sequences; sensor aggregation & fallbacks; MPC sysid/observer/optimizer on
-  synthetic first-order thermal simulations (assert convergence, stability, no
-  windup, bounds respected).
-- **Control-engine tests:** arbitration priority (frost > window > outdoor
-  gating > demand), heat/cool mutual-exclusion invariant, deadband early-out,
-  the worked example from requirements (home avg > 25 OR living room > 25
-  engages AC; stays on until both ≤ target or room near heat band).
-- **Adapter tests:** the `ClimateAdapter` issues the correct services for TRV
-  valve %, TRV offset, and AC setpoint + mode over a generic HA `climate`
-  entity, honouring `AdapterCapabilities` (capability gating, range/step
-  clamping) with mocked services.
-- **Integration tests (hass fixture):** config flow (device + sensor
-  selection, overrides), entity creation snapshots, options/runtime entity
-  changes re-trigger control, restart restores learned MPC + preset state.
-- **Resilience tests:** a TRV or AC going `unavailable` excludes only that
-  device while the home entity stays available and controls the rest; an
-  offline sensor drops out of the home/area average; an area with an offline
-  configured sensor falls back to the home average; one device raising an
-  exception/timeout never aborts the cycle for the others; absent-device
-  learned state is retained across the dropout.
-- **Regression fixtures:** recorded sensor traces replayed through the control
-  engine (`control/engine.py`) to catch behavioural drift.
+## What is tested
 
-A subagent-driven verification pass reviews coverage gaps before sign-off.
+- **Pure functions:** comfort index and dew point against reference tables, the hysteresis,
+  sensor averages, and MPC on simulated rooms.
+- **Engine:** the order of the guards, no heating and cooling at the same time, and the early
+  stop near the opposite edge.
+- **Adapter:** the correct service calls for TRVs and ACs, within the capabilities and the
+  range of the device.
+- **Integration:** the config flow, entity snapshots, control after a change of a setting,
+  and the restore after a restart.
+- **Failures:** if a device or sensor is offline or a call fails, the other devices continue,
+  and the learned state stays.
+- **Regression:** recorded sensor data runs through the engine to find changes in behaviour.
 
 ## Property tests (Hypothesis)
 
-Hypothesis property tests check control invariants across generated inputs
-(e.g. the heat/cool mutual exclusion, hysteresis monotonicity, bounds on
-computed valves). CI runs with `HYPOTHESIS_PROFILE=ci` (no deadline —
-loaded-runner deadline flake protection; the profile is registered in
-`tests/conftest.py`).
+Hypothesis checks rules that must be true for all inputs, for example that a device never
+heats and cools at the same time. CI uses `HYPOTHESIS_PROFILE=ci` (from
+`tests/conftest.py`), which has no deadline, because slow CI runners would cause false
+failures.
 
 ## Snapshot tests (syrupy)
 
-**syrupy** powers entity-state and diagnostics snapshot tests, plus dedicated
-numeric regression snapshots (`tests/unit/test_snapshot_regression.py`,
-`tests/unit/snapshots/`) pinning the exact comfort-curve and
-adaptive-cooling-comfort outputs. Regenerate intentionally with
-`pytest --snapshot-update`.
+**syrupy** stores the expected entity states, the diagnostics, and the exact results of the
+comfort and adaptive cooling formulas (`tests/unit/test_snapshot_regression.py`). After an
+intended change, run `pytest --snapshot-update` and check the diff.
 
 ## Coverage gate
 
-**pytest-cov** targets ≥ 97% line **+ branch** coverage on `control/`,
-`sensing/`, `devices/`, gated in CI. Coverage is *not* forced in
-`pyproject.toml` `addopts` — that would break single-file runs (`fail_under`)
-and mutmut's per-mutant subset runs; CI passes `--cov` explicitly. Run it
-locally with:
+CI fails if line and branch coverage is below 97%. To check it locally, run:
 
 ```bash
 uv run pytest --cov=custom_components/climate_orchestrator
 ```
 
-A `codecov.yml` splits coverage into components (control / devices / sensing /
-shell) for visibility; the hard 97% gate stays in pytest. The few lines left
-uncovered are deliberate: defensive guards unreachable through the public
-surface (e.g. the target-mode branch of `_calibration_writes`, which its only
-caller already filters out).
+Coverage is not in `addopts` in `pyproject.toml`, because the 97% limit would then also fail
+runs of one file and the runs of mutmut. `codecov.yml` only groups the results for display.
 
 ## Mutation testing (mutmut)
 
-Line/branch coverage and Hypothesis invariants don't prove the *math* is
-right — a flipped sign or mis-scaled `dt` in the thermal model, optimizer, or
-comfort curves can still pass. **mutmut** mutates the pure control modules and
-surfaces any mutant the suite fails to kill.
+A test can run a line and still not see a wrong sign in a formula. **mutmut** makes small
+changes (mutants) in the control code and reports each one that no test finds.
 
-- **Scope** (`[tool.mutmut]` in `pyproject.toml`): `paths_to_mutate` is
-  `custom_components/climate_orchestrator/control/` only — the highest-value,
-  subtlest code. `tests_dir` is `tests/unit/` (the pure tests are what kill
-  `control/` mutants; skipping the hass-fixture suites makes mutation runs far
-  faster). `also_copy` includes the whole `custom_components/` package because
-  mutmut copies only `paths_to_mutate` into its `mutants/` work dir, but
-  `control/` imports the rest of the package.
+- **Scope** (`[tool.mutmut]` in `pyproject.toml`): only `control/` is changed, and only
+  `tests/unit/` runs, because those tests are fast. `also_copy` contains the whole package,
+  because `control/` imports from it.
 
-- **Running.** Run in the HA dev env (Python 3.14):
+- **Run it:**
 
     ```bash
     uv run mutmut run
     uv run mutmut results
     ```
 
-    On macOS, run it inside a Linux container instead — mutmut's runner
-    uses a raw `os.fork`, which crashes on macOS ≥ 13.2 (the setproctitle
-    after-fork problem, [boxed/mutmut#446](https://github.com/boxed/mutmut/issues/446)):
+    On macOS 13.2 or newer, mutmut crashes
+    ([boxed/mutmut#446](https://github.com/boxed/mutmut/issues/446)). Use a Linux container:
 
     ```bash
     docker run --rm -v "$PWD":/app -w /app ghcr.io/astral-sh/uv:python3.14-trixie \
       sh -c "uv sync --dev && uv run mutmut run; uv run mutmut results"
     ```
 
-- **Triage.** For each surviving mutant, inspect it (`uv run mutmut show <id>`) and decide: a *meaningful* survivor (the mutation changes observable
-  behaviour) gets a new test that kills it; an *equivalent* mutant (no
-  observable behaviour change — e.g. a defensive clamp that current inputs
-  never reach) is recorded with its rationale in the ledger below rather than
-  papered over with a contrived test.
+- **Check each surviving mutant** with `uv run mutmut show <id>`. If it changes behaviour,
+  write a test that finds it. If it does not, add it to the list below with the reason.
 
-## Survivor ledger
+## Accepted survivors
 
-!!! note
+The last recorded run had **845 mutants, of which 25 survived**. The numbers change when
+`control/` or the dependencies change. A survivor that is **not** in this list needs a new
+test or a new entry. The full names start with
+`custom_components.climate_orchestrator.control.`.
 
-    Mutation testing covers the `control/` package only (the pure control
-    and MPC math, where a flipped sign survives every other net). The
-    stateful modules extracted from the coordinator — `windows.py`,
-    `persistence.py`, `adaptation.py`, `events.py`, `supervision.py` — are
-    exercised by the integration suites but are outside mutmut's scope.
-
-A clean run is **845 mutants, 25 surviving (~97% killed)** — measured on
-Python 3.14 with the locked HA stack; counts shift when `control/` or the
-dependency lock changes. Every survivor
-below has been triaged (rounds #98, #115, #127) and accepted as a residual;
-**any survivor not on this list is a regression** and must be either killed
-with a test or triaged onto this list with a rationale. Inspect any entry
-with `uv run mutmut show <name>` (prefix:
-`custom_components.climate_orchestrator.control.`).
-
-| Module / mutants                                                                    | Count | Why they survive                                                                                                                                                                                       |
-| ----------------------------------------------------------------------------------- | ----- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `mpc.controller` — `compute_valve_pct__mutmut_1`                                    | 1     | Default-arg artifact: mutates the `max_opening_pct=100.0` default to `101.0`. Observably equivalent *because of* the final `[0, 100]` hardware clamp — any optimum above 1.0 clamps to 100 either way. |
-| `mpc.optimizer` — `_rollout_cost__mutmut_3`, `optimize_valve__mutmut_{1,2,8,11,31}` | 6     | Default-arg artifacts (`horizon`, `effort_weight`, `max_opening` defaults) and bound-edge variants the bounded minimiser maps to the same clamped output.                                              |
-| `slope` — `temperature_slope_per_min__mutmut_{10,22,23,26,29,30}`                   | 6     | Equivalent variants of the least-squares slope accumulation: reordered/refactored sum terms that produce identical results for every reachable input.                                                  |
-| `comfort` — `effective_temperature__mutmut_{1,2}`                                   | 2     | Equivalent rearrangements of the blend expression.                                                                                                                                                     |
-| `adaptive_bias` — `update_bias_integral__mutmut_{1,2}`                              | 2     | Default-arg artifacts on `decay`.                                                                                                                                                                      |
-| `adaptive_comfort` — `cool_edge_shift__mutmut_{3,5}`                                | 2     | Equivalent under the saturating-exponential contract (clamps already bound the output).                                                                                                                |
-| `engine` — `decide__mutmut_{84,118}`                                                | 2     | Equivalent: alternate orderings of independent guard checks with identical decisions.                                                                                                                  |
-| `runtime_stats` — `runtime_fraction__mutmut_{28,40}`                                | 2     | Equivalent boundary rewrites already pinned by the exact-value tests; the mutated forms compute the same fractions.                                                                                    |
-| `hysteresis` — `evaluate_demand__mutmut_1`                                          | 1     | Default-arg artifact.                                                                                                                                                                                  |
-| `forecast` — `expand_forecast__mutmut_4`                                            | 1     | Equivalent interpolation rewrite (same series for every step grid).                                                                                                                                    |
+| Module / mutants                                                                   | Count | Why they survive                                                                                              |
+| ---------------------------------------------------------------------------------- | ----- | ------------------------------------------------------------------------------------------------------------- |
+| `mpc.controller`: `compute_valve_pct__mutmut_1`                                    | 1     | Changes the default `max_opening_pct=100.0` to `101.0`. The final limit of 0 to 100 gives the same result.    |
+| `mpc.optimizer`: `_rollout_cost__mutmut_3`, `optimize_valve__mutmut_{1,2,8,11,31}` | 6     | Changes to defaults (`horizon`, `effort_weight`, `max_opening`) and bounds that give the same limited output. |
+| `slope`: `temperature_slope_per_min__mutmut_{10,22,23,26,29,30}`                   | 6     | Other forms of the least-squares sums with the same result.                                                   |
+| `comfort`: `effective_temperature__mutmut_{1,2}`                                   | 2     | Other forms of the blend formula with the same result.                                                        |
+| `adaptive_bias`: `update_bias_integral__mutmut_{1,2}`                              | 2     | Changes to the default of `decay`.                                                                            |
+| `adaptive_comfort`: `cool_edge_shift__mutmut_{3,5}`                                | 2     | The limits of the output give the same result.                                                                |
+| `engine`: `decide__mutmut_{84,118}`                                                | 2     | Another order of independent guard checks with the same decision.                                             |
+| `runtime_stats`: `runtime_fraction__mutmut_{28,40}`                                | 2     | Other forms of the boundary checks with the same fractions.                                                   |
+| `hysteresis`: `evaluate_demand__mutmut_1`                                          | 1     | Change to a default.                                                                                          |
+| `forecast`: `expand_forecast__mutmut_4`                                            | 1     | Another form of the interpolation with the same series.                                                       |
 
 !!! note
 
-    Mutant *names are positional*: editing a function renumbers its mutants,
-    so after touching a `control/` module expect renamed survivors and
-    re-triage just those (as in round #127, where four renumbered survivors
-    turned out to be genuinely new and were killed).
+    The number in a mutant name is its position in the function. If you edit a function,
+    its mutants get new numbers. Check them again, because a survivor with a new number can
+    also be a new problem.
 
-Next: [Tooling](tooling.md) — the lint/type/CI stack that runs all of this.
+Next: [Tooling](tooling.md)

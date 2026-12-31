@@ -84,6 +84,41 @@ def test_window_open_suppresses_demand() -> None:
     assert decision.reason == "window_open"
 
 
+def test_room_off_suppresses_heating_cooling_and_dry_mode() -> None:
+    """Muting a room idles heating, cooling, and dew-point dehumidification."""
+    heat = decide(make_heater(local_temp=16.0, room_off=True), make_global())
+    assert heat.demand is Demand.IDLE
+    assert heat.reason == "room_off"
+
+    cool = decide(
+        make_cooler(local_temp=28.0, local_humidity=85.0, room_off=True),
+        make_global(dew_point_threshold=16.0),
+    )
+    assert cool.demand is Demand.IDLE
+    assert not cool.dry_mode
+    assert cool.reason == "room_off"
+
+
+def test_frost_protection_overrides_room_off() -> None:
+    """Frost protection still heats a muted room to protect pipes."""
+    decision = decide(
+        make_heater(local_temp=5.0, room_off=True),
+        make_global(frost_protection=True, frost_temp=7.0),
+    )
+    assert decision.demand is Demand.HEAT
+    assert decision.reason == "frost_protection"
+
+
+def test_master_off_beats_room_off() -> None:
+    """Whole-home master off takes precedence over room_off."""
+    decision = decide(
+        make_heater(local_temp=16.0, room_off=True),
+        make_global(master_off=True),
+    )
+    assert decision.demand is Demand.IDLE
+    assert decision.reason == "master_off"
+
+
 def test_ac_ignore_window_lets_cooler_run_on_its_own_window() -> None:
     """A portable split ignores *its own* room's (vent) window when exempted."""
     # Own window open, nothing open elsewhere.

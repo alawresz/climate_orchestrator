@@ -1,39 +1,33 @@
 # Architecture
 
-Climate Orchestrator exposes a **single, whole-home smart climate entity** that
-orchestrates every radiator valve (TRV) and air conditioner in the house. It
-picks the right device(s) to run based on per-area sensors *and* a home-wide
-average, coordinates heating against cooling so they never fight, uses humidity
-for comfort, and drives TRVs with a Model Predictive Controller. It is built
-test-first with modern tooling.
+Climate Orchestrator has one master `climate` entity that controls all radiator valves
+(TRVs) and air conditioners. By default it also adds one `climate` entity per area
+([ADR-0011](../decisions/0011-per-area-climate-entities.md)). One coordinator reads the
+sensors, decides for each device, and sends the commands.
 
 - **Domain:** `climate_orchestrator`
-- **Target Home Assistant:** 2026.3+ (matching current
-  `pytest-homeassistant-custom-component` support)
+- **Minimum Home Assistant:** 2026.3
 
 ## Target hardware
 
-The integration is built around two classes of `climate` device, distinguished
-by *how* each can be steered:
+The integration supports two classes of `climate` device. They differ in what can be
+controlled:
 
 | Class                    | Representative devices                                                | Control levers                                                                  |
 | ------------------------ | --------------------------------------------------------------------- | ------------------------------------------------------------------------------- |
 | **Radiator valve (TRV)** | Zigbee thermostatic valves such as the SONOFF TRVZB (via Zigbee2MQTT) | valve opening % (0–100), `local_temperature_calibration`, and a normal setpoint |
-| **Air conditioner**      | mini-split / window / portable units (e.g. Midea-class)               | setpoint, mode, fan, swing — **setpoint-only**, no sensor-offset lever          |
+| **Air conditioner**      | mini-split / window / portable units (e.g. Midea-class)               | setpoint, mode, fan, swing; the sensor cannot be corrected                      |
 
-Design implication: TRVs support *both* valve control and sensor-offset
-calibration; an AC supports *neither* — only setpoint, mode, fan, swing. The
-device abstraction accommodates both control philosophies (see
-[Device control](device-control.md)). Any HA `climate` entity in these classes
-works: the adapter reads each device's reported capabilities (heat/cool/dry,
-setpoint range and step) at runtime and drives only what it actually supports.
+Any Home Assistant `climate` entity in these classes works. The adapter reads the
+capabilities of each device at runtime (heat, cool, dry, setpoint range and step) and
+uses only those. See [Device control](device-control.md).
 
 ## High-level architecture
 
 ```mermaid
 flowchart TD
-    CE["climate.climate_orchestrator<br>(the single whole-home entity)"]
-    COMP["Companion entities<br>switch / number / select / sensor<br>(feature flags & tunables)"]
+    CE["climate.climate_orchestrator<br>(master) + room entities"]
+    COMP["Companion entities<br>switch / number / select / sensor<br>(features and tuning)"]
     CO["SmartClimateCoordinator<br>(DataUpdateCoordinator)<br>shared runtime state · one control cycle per trigger"]
     CE -- "target, mode, preset" --> CO
     COMP -- "live settings" --> CO
@@ -42,30 +36,21 @@ flowchart TD
     CO -- "device commands" --> AD["ClimateAdapter / devices<br>TRV: MPC valve or local offset<br>AC: setpoint bias"]
 ```
 
-**Why a coordinator.** A single `DataUpdateCoordinator`
-(`SmartClimateCoordinator`) owns the shared runtime state (current sensor
-readings, aggregates, learned MPC state, feature-flag values) and runs one
-control cycle per trigger. All entities (the climate entity, switches, numbers,
-sensors) read from the coordinator. This keeps the `ClimateEntity` thin —
-no god-object entity — and pushes the logic into
-testable, dependency-light modules (the pure `control/` package, the `sensing/`
-snapshot builder, and per-TRV `MpcController`s), with all device I/O behind a
-`ClimateAdapter`.
+**Coordinator.** One `DataUpdateCoordinator` (`SmartClimateCoordinator`) owns the shared
+runtime state and runs one control cycle per trigger. All entities read from it. The
+decision logic is in modules that can be tested without Home Assistant: the `control/`
+package, the `sensing/` snapshot and one `MpcController` per TRV. All device I/O goes
+through `ClimateAdapter`.
 
-**Control cycle triggers.** A control cycle runs on: any subscribed sensor
-change, any managed-device state change, target/preset/mode change, a
-feature-flag entity change, and a periodic keepalive
-(`UPDATE_INTERVAL_SECONDS`, default 60 s, to re-assert offsets and run MPC).
+**Triggers.** A cycle runs when a tracked sensor or a managed device changes, when a
+target, preset, mode or setting changes, and every 60 s (`UPDATE_INTERVAL_SECONDS`).
 
-**Context propagation.** Each event- or service-triggered cycle latches the
-originating Home Assistant `Context` (reusing the same `context_id` so the
-logbook's device/entity queries can link it) and forwards it to
-`ClimateAdapter` calls, TRV number writes, bus events, and
-`SmartClimateBaseEntity` state updates. `WindowMonitor` and `DrainMonitor` keep
-the opening/tripping context across their grace delays. The cycle context is
-cleared as soon as listeners finish updating (and on boost timer expiry), so
-periodic keepalives and unattributed timers never reuse an earlier action's
-cause.
+**Context.** A cycle that an event or a service call started keeps the Home Assistant
+`Context` of that event. It passes the context to the device commands, number writes,
+bus events and entity updates, so the logbook can show the cause. `WindowMonitor` and
+`DrainMonitor` keep the context during their delay. The coordinator clears the context
+at the end of the cycle and when a boost ends. Otherwise, a later 60 s cycle would show
+the wrong cause.
 
 ### One control cycle
 
@@ -83,10 +68,9 @@ flowchart TD
     R --> W["Writes via ClimateAdapter<br>per device, gathered with<br>return_exceptions=True"]
 ```
 
-The scipy hop matters: system identification and optimisation are synchronous
-numerical code, so the coordinator runs the MPC math in an executor job
-(`hass.async_add_executor_job`), keeping the event loop unblocked. Each TRV has
-its own controller, so concurrent jobs never share state.
+The SciPy code is synchronous, so the coordinator runs the MPC calculation in an executor
+job (`hass.async_add_executor_job`). Each TRV has its own controller, so parallel jobs do
+not share state.
 
 ## Repository layout
 
@@ -136,8 +120,9 @@ climate_orchestrator/
 │       │   ├── command.py         # decision → device command (pure)
 │       │   ├── reconcile.py       # step-diff command minimisation (pure)
 │       │   ├── original_numbers.py # OriginalNumbers: save + write back the user's TRV numbers
+│       │   ├── profiles.py        # DeviceProfile: per-model differences + matching (pure)
 │       │   └── trv.py             # TRV number discovery + local-offset helpers
-│       ├── climate.py             # the single whole-home ClimateEntity
+│       ├── climate.py             # whole-home master + offset-backed per-area ClimateEntities
 │       ├── sensor.py / binary_sensor.py / switch.py / number.py / select.py
 │       ├── icons.json / strings.json
 │       └── translations/en.json
@@ -150,5 +135,4 @@ climate_orchestrator/
 └── README.md
 ```
 
-Next: [Sensing](sensing.md) — how each device's readings and the home-wide
-average are built.
+Next: [Sensing](sensing.md)

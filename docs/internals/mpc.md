@@ -1,20 +1,14 @@
 # Model Predictive Control
 
-In `mpc` calibration mode, each TRV is driven by a per-room Model Predictive
-Controller that learns the room's thermal behaviour and computes a **valve
-opening %** directly. Every numerical piece is a **pure, separately unit-tested
-function** fed synthetic thermal simulations, so the controller is testable
-without hardware.
+In `mpc` calibration mode, each TRV has its own Model Predictive Controller. It learns how
+the room heats up and calculates the **valve opening %**. All parts are pure functions with
+unit tests on simulated rooms, so the tests need no hardware.
 
-**Dependency:** `scipy`, declared in `manifest.json` `requirements`. A heavier
-wheel but justified; this is the single biggest quality lever. `numpy` is
-already present in HA core. (`do-mpc`/`cvxpy` were considered and rejected for
-v1 as too heavy.) scipy is synchronous, so the coordinator runs the MPC
-observe/identify/optimise math in an **executor job**
-(`hass.async_add_executor_job`), keeping the event loop unblocked; each TRV has
-its own controller, so concurrent jobs never share state.
+The solver is `scipy` (in `requirements` in `manifest.json`). `do-mpc` and `cvxpy` were
+rejected because they are too large. SciPy is synchronous, so the coordinator runs it in an
+executor job (`hass.async_add_executor_job`). Parallel jobs do not share state.
 
-One cycle of the learning loop, end to end:
+One cycle:
 
 ```mermaid
 flowchart LR
@@ -33,123 +27,99 @@ flowchart LR
 
 ## Thermal model
 
-Room dynamics are modelled as linear first-order (single RC node):
+The model of a room is linear and first-order (one RC node):
 
 ```
 dT/dt = gain·u − loss·(T − outdoor)
 ```
 
-with `u` ∈ [0, 1] the valve fraction. Discretised
+`u` ∈ [0, 1] is the valve opening. In discrete steps
 (`control/mpc/model.py: predict_step`):
 
 ```
 T[n+1] = T[n] + dt · (gain·valve − loss·(T[n] − outdoor))
 ```
 
-The model has no solar or supply-temperature term: `gain` is a single learned
-constant (see [the constant-supply-temperature assumption](#assumption-constant-supply-temperature) below).
+- `gain` (K/min): how fast a fully open valve heats the room.
+- `loss` (1/min): how fast the room loses heat, relative to the difference between the
+  room and the outdoor temperature.
 
-- `gain` — K per minute at full valve (how fast a fully-open valve heats the
-  room).
-- `loss` — 1/minute coupling to the outdoor delta (how fast the room leaks
-  heat).
+The model does not include the sun or the temperature of the water.
 
 ### Assumption: constant supply temperature
 
-`gain` is a single learned constant, so the model assumes a fixed heat output
-at a given valve opening. That holds for a radiator fed at a steady water
-temperature (a fixed-flow boiler, electric). It does **not** hold for a
-**weather-compensated** hydronic system — district heating, or a condensing
-boiler on an outdoor-reset curve — where the supply temperature rises as it
-gets colder, so the same opening emits more heat in harsh weather.
+`gain` is one constant, so the model assumes that one valve opening always gives the same
+heat. This is correct if the water temperature is constant. It is **not** correct for a
+**weather-compensated** system (district heating, or a condensing boiler with an
+outdoor-reset curve). There the water is hotter in cold weather.
 
-The model captures the *loss* side of harsh weather (`loss·(room − outdoor)`
-grows with the gradient) but not the *output* side. Because the fit runs over a
-rolling window it tracks a slowly-drifting supply temperature, and because
-control is closed-loop the room still reaches target — but the model is
-mis-specified: the fitter partly absorbs the weather-dependent emission into a
-distorted `loss`, the residual error (`model_error`) runs higher,
-preconditioning is less reliable, and a fast supply-temperature swing causes
-transient over/undershoot until the fit catches up. The
-[poor-fit repair](../reference/troubleshooting.md#repairs) surfaces a TRV whose
-model can't fit, and on such systems `offset` mode (which defers modulation to
-the valve's own loop) is usually the better choice. The proper fix —
-modelling emission as `k·valve·(supply − room)` given a supply-temperature
-sensor — is recorded as future work in
-[ADR-0004](../decisions/0004-trv-calibration-mpc.md).
+In such a system:
+
+- The room still reaches its target, because each cycle uses a new measurement. The fit
+  uses recent samples only, so it follows slow changes of the water temperature.
+- The fit puts part of the extra heat into a wrong `loss`, `model_error` is higher, and
+  preconditioning is less accurate.
+- When the water temperature changes quickly, the room can go over or under the target
+  for a short time.
+
+The [poor-fit repair notice](../reference/troubleshooting.md#repairs) shows when a model
+does not fit. `offset` mode is then usually better. A model that includes the water
+temperature, `k·valve·(supply − room)`, is possible future work
+([ADR-0004](../decisions/0004-trv-calibration-mpc.md)).
 
 ## System identification
 
-System identification replaces ad-hoc EMA inference with
-`scipy.optimize.least_squares` fitting `(gain, loss)` over a rolling window of
-`(t, T, u, T_out)` transition samples, with bounds and L2 regularisation toward
-priors (`identify_parameters` in `control/mpc/model.py`). It produces parameter
-estimates plus residual diagnostics.
+`identify_parameters` (`control/mpc/model.py`) fits `(gain, loss)` to the recent
+`(t, T, u, T_out)` samples with `scipy.optimize.least_squares`.
 
-- **Prior regularisation.** The residual vector appends
-  `_PRIOR_WEIGHT · (gain − prior.gain)` and `_PRIOR_WEIGHT · (loss − prior.loss)`
-  to the prediction residuals, so a cold start (or degenerate data) stays near
-  the safe priors (`DEFAULT_GAIN`, `DEFAULT_LOSS`). With fewer than
-  `MIN_SAMPLES` (6) transitions, the prior is returned unchanged.
-- **Physical bounds.** The fit runs inside `bounds=([0, 0], [MAX_GAIN, MAX_LOSS])` — `MAX_GAIN` = 2.0 K/min at full valve, `MAX_LOSS` = 1.0 /min. A
-  radiator gaining 2 K/min or a room with a 1-minute thermal time constant is
-  already absurd; anything the solver pushes past these is degenerate data, not
-  physics. Finite bounds also keep the optimiser's rollout from overflowing on
-  runaway parameters. The starting point `x0` is clamped inside the bounds,
-  whatever a restored prior claims.
-- **Success/finite rejection.** If `result.success` is false, or either fitted
-  value is non-finite, the prior (the last good parameters) is kept —
-  degenerate data (all-identical samples, NaN creep) can make the solver give
-  up or return garbage.
+- **Priors.** The residuals also contain `_PRIOR_WEIGHT · (gain − prior.gain)` and
+  `_PRIOR_WEIGHT · (loss − prior.loss)`. With few or bad samples, the result thus stays
+  near the defaults (`DEFAULT_GAIN`, `DEFAULT_LOSS`). With fewer than `MIN_SAMPLES` (6)
+  samples, the function returns the prior.
+- **Bounds.** `MAX_GAIN` is 2.0 K/min and `MAX_LOSS` is 1.0 /min. No real room is that
+  fast, so a higher value means bad data. The bounds also prevent an overflow in the
+  optimiser. The start value `x0` is limited to the bounds, because a restored prior can
+  be outside them.
+- **Failed fits.** If `result.success` is false or a value is not finite, the last good
+  parameters stay.
 
-The fit's quality is surfaced per TRV: `MpcController.fit_rmse()` returns the
-root-mean-square residual (K/step) of the current `(gain, loss)` over the
-sample history, and `MpcController.relative_fit_error()` normalises that
-residual by the RMS of the observed per-step temperature changes (`0` is a
-perfect fit, `~1` explains no more than predicting "no change", `None` until
-enough samples or when the room is too static to judge). Both are exposed on
-the `<trv>_mpc_learning_status` diagnostic sensor as `model_error` and
-`relative_fit_error` (alongside `heating_gain`, `heat_loss`, and `samples`)
-and included in downloadable diagnostics. A `relative_fit_error` at or above
-`MPC_POOR_FIT_RATIO` (`0.8`) sustained for 24 hours raises the poor-fit repair.
+Two values show the quality of the fit:
+
+- `MpcController.fit_rmse()` is the RMS error in K per step.
+- `MpcController.relative_fit_error()` divides this error by the RMS of the measured
+  changes. `0` is a perfect fit, and about `1` is no better than a guess of no change. It
+  is `None` if there are too few samples or the temperature does not change. A value of
+  `MPC_POOR_FIT_RATIO` (`0.8`) or more for 24 hours raises the poor-fit repair notice.
+
+They are attributes of the `<trv>_mpc_learning_status` sensor (`model_error`,
+`relative_fit_error`) and part of the diagnostics download.
 
 ## Kalman observer
 
-A small in-house scalar Kalman filter (`control/mpc/observer.py`) is wired into
-`MpcController.observe()`: each observation **projects** the previous estimate
-across the just-elapsed transition (the *previous* valve/outdoor held for `dt`)
-and **corrects** with the new measurement.
+`MpcController.observe()` uses a scalar Kalman filter (`control/mpc/observer.py`):
 
-- `predict(state, valve, outdoor, params, dt)` advances the estimate through
-  `predict_step` and propagates the variance through the model Jacobian
-  (`jac = 1 − dt·loss`), adding `PROCESS_VAR`.
-- `update(state, measurement)` applies the standard Kalman gain
-  `variance / (variance + MEASUREMENT_VAR)`.
-- `Q/R` are fixed (`PROCESS_VAR` = 0.01, `MEASUREMENT_VAR` = 0.04) but tunable
-  later; the state persists with the controller and old stores without it load
-  cleanly.
-- **Variance ceiling.** The predicted variance is capped at `MAX_VARIANCE`
-  (25.0): a 5 K standard deviation already means "the estimate is worthless,
-  trust the next measurement almost entirely" (Kalman gain ~0.998). Without a
-  ceiling, a long prediction gap or corrupt restored state could grow the
-  variance without bound and destabilise subsequent updates.
+- `predict(state, valve, outdoor, params, dt)` moves the estimate forward with
+  `predict_step` and the *previous* valve and outdoor values. It also moves the variance
+  forward (`jac = 1 − dt·loss`) and adds `PROCESS_VAR` (0.01).
+- `update(state, measurement)` corrects the estimate with the gain
+  `variance / (variance + MEASUREMENT_VAR)`. `MEASUREMENT_VAR` is 0.04.
+- The variance is limited to `MAX_VARIANCE` (25.0). At this limit, the filter uses almost
+  only the new measurement (gain about 0.998). Without a limit, a long gap or a damaged
+  store could make the filter unstable.
 
-The optimiser plans from the filtered `estimated_temperature`.
+The optimiser starts from the filtered `estimated_temperature`.
 
-!!! note "Raw transitions for identification"
+!!! note "Raw samples for identification"
 
-    System identification deliberately consumes **raw** transitions — fitting
-    the model to its own Kalman-smoothed output would be circular. The filter
-    only shapes what the optimiser plans from.
+    System identification uses the **raw** samples. If it used the filter output, the
+    model would learn from its own predictions.
 
 ### Gap re-anchoring
 
-Transitions longer than `MAX_SAMPLE_DT_MIN` (30 min — an HA freeze, restart
-gap, or long device outage) carry essentially no information about the valve's
-effect: the room has re-equilibrated several times over, and a huge `dt` skews
-the fit and blows up the Kalman projection. Such gaps **re-anchor** the
-estimate on the new measurement (`KalmanState(temp=measurement, variance=MEASUREMENT_VAR)`) instead of being learned from. Non-finite
-observations are ignored outright.
+A sample after a gap longer than `MAX_SAMPLE_DT_MIN` (30 min, for example after a restart)
+says nothing about the effect of the valve, and its large `dt` makes the fit worse. The
+sample is not used for learning. The filter starts again from the new measurement, with
+the variance `MEASUREMENT_VAR`. Values that are not finite are ignored.
 
 ## Receding-horizon optimizer
 
@@ -159,72 +129,52 @@ at 42 % humidity and an influence of 0.5, 20.3 °C feels-like is 20.6 °C on the
 sensor. Without this, the valve shuts too early in a dry room and the call for heat
 does not end.
 
-The hand-rolled coarse/fine grid search is replaced by a scipy bounded
-minimiser (`control/mpc/optimizer.py: optimize_valve`) minimising a quadratic
-tracking cost over a receding horizon (default 6 steps — about 6 minutes
-at the 1-minute control cycle,
-`DEFAULT_HORIZON`) with an optional control-effort penalty. Bounds
-`0 ≤ u ≤ max_opening`. A single held move is optimised per cycle, which suits a
-TRV that keeps its opening until the next update.
+`optimize_valve` (`control/mpc/optimizer.py`) uses a bounded SciPy minimiser. It minimises
+the squared distance to the target over the next `DEFAULT_HORIZON` steps (6, about 6
+minutes), with an optional penalty for the valve opening. It calculates one opening for the
+whole horizon, because a TRV keeps its opening until the next command.
 
-`optimize_valve`/`compute_valve_pct` accept `outdoor` as either a scalar or a
-sequence (a shorter series holds its last value past its end). The computed
-valve opening is always clamped to [0, 100] % as a final hardware clamp,
-whatever the caller passed as max.
+`outdoor` is one value or a series. If the series is too short, the last value repeats.
+The final opening is always limited to 0 to 100 %.
 
-When the device is not heating (idle/off/window/gated), the valve is explicitly
-driven to **0%** rather than left at its last commanded opening — see
-[Device control](device-control.md#trv-controller-mpc-offset-target).
-
-**Multi-TRV distribution:** one room/zone-level command is distributed to
-individual TRVs with per-valve deficit compensation.
+When the room needs no heat, the valve gets **0%** (see
+[Device control](device-control.md#trv-controller-mpc-offset-target)).
 
 ## Forecast preconditioning
 
-Opt-in (`forecast_preconditioning` switch, MPC mode only). Normally the
-optimiser plans against the current outdoor temperature held flat. With this
-on, the coordinator fetches the configured weather entity's **hourly** forecast
-(via `weather.get_forecasts`, cached and refreshed at most every
-`PRECONDITION_FORECAST_REFRESH_SECONDS`), interpolates it onto the control step
-over `preconditioning_horizon` hours (`control/forecast.py: expand_forecast`,
-capped at `PRECONDITION_MAX_STEPS`), and feeds that **per-step outdoor series**
-into `optimize_valve` over the extended horizon — so a radiator pre-heats ahead
-of a forecast cold spell.
+This feature is optional (`forecast_preconditioning` switch, `mpc` mode only). Normally the
+optimiser plans with the current outdoor temperature. With the switch on:
 
-To stay comfort-safe it can only *raise* the valve — the **max-of-two
-optimisations** rule (the pure `preconditioned_valve_pct` in
-`control/mpc/controller.py`):
+1. The coordinator gets the hourly forecast with `weather.get_forecasts`, at most every
+   `PRECONDITION_FORECAST_REFRESH_SECONDS`.
+2. `control/forecast.py: expand_forecast` interpolates it to one value per step, for
+   `preconditioning_horizon` hours and not more than `PRECONDITION_MAX_STEPS`.
+3. `preconditioned_valve_pct` (`control/mpc/controller.py`) calculates the opening with the
+   current temperature and with the forecast, and uses the larger one:
 
 ```
 commanded = max(react-to-now valve, forecast valve)
 ```
 
-The plain optimisation answers "how open right now"; the second optimisation
-over the look-ahead series may ask for more heat ahead of a cold spell. Taking
-the max guarantees preconditioning can only *pre-heat* — the present is never
-under-heated just because the future looks warm.
-
-The forecast fetch is best-effort (failures no-op); a missing weather entity
-raises a repair.
+The forecast can thus only add heat. A warm forecast never makes the room cold now. If the
+forecast is not available, the optimiser uses the current temperature. A missing weather
+entity raises a repair notice.
 
 ## Persistence
 
-Learned parameters, the sample history, and the observer state are saved via a
-coordinator `Store` and restored on startup with safe cold-start priors. See
-[Persistence](persistence.md) for the store schema and migration semantics.
+A coordinator `Store` keeps the learned parameters, the samples and the filter state. See
+[Persistence](persistence.md).
 
 ## Numerical hardening summary
 
-- The fit runs inside physical bounds (`MAX_GAIN`/`MAX_LOSS`) and keeps the
-  prior on solver failure or non-finite output.
-- The Kalman variance is ceilinged (`MAX_VARIANCE`).
-- Non-finite observations are ignored; gaps longer than `MAX_SAMPLE_DT_MIN`
-  re-anchor the estimate instead of being learned from.
-- Restored state is validated: non-finite params rejected, parameters re-clamped
-  to the fit bounds, bad samples dropped, variance capped (Python's `json`
-  round-trips NaN/Infinity, so a corrupted store can hand back "numbers" that
-  would poison every prediction).
-- The computed valve % is always clamped to [0, 100].
+- The fit has physical bounds (`MAX_GAIN`, `MAX_LOSS`) and keeps the prior if the solver
+  fails or a result is not finite.
+- The filter variance is limited to `MAX_VARIANCE`.
+- Values that are not finite are ignored. After a gap longer than `MAX_SAMPLE_DT_MIN`, the
+  filter starts again.
+- Restored state is checked: parameters are limited to the bounds, bad samples are removed,
+  and the variance is limited. Python `json` accepts NaN and Infinity, so a damaged store
+  can contain them.
+- The valve opening is always limited to 0 to 100 %.
 
-Next: [Device control](device-control.md) — how MPC output and the other
-calibration modes become device commands.
+Next: [Device control](device-control.md)

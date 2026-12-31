@@ -22,6 +22,7 @@ from .const import (
     CONF_AC_DRAIN_SENSOR,
     CONF_ACS,
     CONF_CALIBRATION_HINTS,
+    CONF_EXPOSE_AREA_CLIMATES,
     CONF_HOME_HUMIDITY_SENSOR,
     CONF_HOME_TEMP_SENSOR,
     CONF_OUTDOOR_SENSOR,
@@ -55,6 +56,7 @@ _DRAIN_SENSOR_SELECTOR = selector.EntitySelector(
     selector.EntitySelectorConfig(domain="binary_sensor")
 )
 _TEXT_SELECTOR = selector.TextSelector()
+_BOOL_SELECTOR = selector.BooleanSelector()
 _PRESET_SELECTOR = selector.SelectSelector(
     selector.SelectSelectorConfig(
         options=list(SELECTABLE_PRESETS),
@@ -104,6 +106,14 @@ def _build_schema(defaults: dict[str, Any]) -> vol.Schema:
                 CONF_PRESETS,
                 default=list(defaults.get(CONF_PRESETS, SELECTABLE_PRESETS)),
             ): _PRESET_SELECTOR,
+            vol.Optional(
+                CONF_EXPOSE_AREA_CLIMATES,
+                default=(
+                    defaults[CONF_EXPOSE_AREA_CLIMATES]
+                    if isinstance(defaults.get(CONF_EXPOSE_AREA_CLIMATES), bool)
+                    else True
+                ),
+            ): _BOOL_SELECTOR,
             _optional(
                 CONF_VALVE_HINTS,
                 defaults.get(CONF_VALVE_HINTS, _DEFAULT_VALVE_HINTS),

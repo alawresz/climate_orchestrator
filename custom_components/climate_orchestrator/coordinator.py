@@ -36,6 +36,9 @@ from homeassistant.core import (
     callback,
 )
 from homeassistant.helpers import (
+    area_registry as ar,
+)
+from homeassistant.helpers import (
     entity_registry as er,
 )
 from homeassistant.helpers.event import (
@@ -50,11 +53,13 @@ from .const import (
     AC_SETPOINT_MIN_INTERVAL_SECONDS,
     ADAPTIVE_BIAS_DECAY,
     ADAPTIVE_BIAS_KI,
+    AREA_BAND_OFFSET_LIMIT,
     CALIBRATION_MPC,
     CALIBRATION_OFFSET,
     CONF_AC_DRAIN_SENSOR,
     CONF_ACS,
     CONF_CALIBRATION_HINTS,
+    CONF_EXPOSE_AREA_CLIMATES,
     CONF_HOME_HUMIDITY_SENSOR,
     CONF_HOME_TEMP_SENSOR,
     CONF_OUTDOOR_SENSOR,
@@ -66,16 +71,20 @@ from .const import (
     DEFAULT_PRESETS,
     DOMAIN,
     FORECAST_FAILURE_SECONDS,
+    MAX_TEMP,
+    MIN_TEMP,
     MPC_POOR_FIT_RATIO,
     MPC_POOR_FIT_SECONDS,
     OFFSET_MIN_CHANGE,
     OFFSET_MIN_INTERVAL_SECONDS,
+    PRESET_BOOST,
     RUNTIME_WINDOW_SECONDS,
     STARTUP_GRACE_SECONDS,
     UPDATE_INTERVAL_SECONDS,
     VALVE_MAINTENANCE_DWELL_SECONDS,
 )
 from .control.adaptive_bias import effective_bias, update_bias_integral
+from .control.adaptive_comfort import adaptive_band
 from .control.comfort import dry_bulb_temperature, effective_temperature
 from .control.engine import (
     DeviceDecision,
@@ -85,6 +94,7 @@ from .control.engine import (
     decide,
 )
 from .control.hysteresis import Demand
+from .control.numeric import clamp, push_band_edge
 from .control.runtime_stats import cycles_per_hour, runtime_fraction
 from .control.slope import temperature_slope_per_min
 from .control.throttle import throttle_setpoint
@@ -123,7 +133,7 @@ from .repairs import (
     mpc_poor_fit_issue,
     toggle_issue,
 )
-from .sensing.registry import build_snapshot
+from .sensing.registry import build_snapshot, resolve_area_id
 from .settings import (
     RuntimeSettings,
     area_band_offset,
@@ -211,6 +221,14 @@ class DeviceRuntime:
     """Monotonic time the MPC model's fit went (and stayed) poor; debounce."""
 
 
+@dataclass(slots=True)
+class AreaControlState:
+    """Mutable runtime state for one managed Home Assistant area."""
+
+    enabled: bool = True
+    boost_direction: str | None = None
+
+
 @dataclass(frozen=True, slots=True)
 class CycleContext:
     """Everything one control cycle resolves once and shares across devices.
@@ -222,6 +240,7 @@ class CycleContext:
 
     settings: RuntimeSettings
     band: Band
+    base_band: Band
     outdoor: float | None
     dt_min: float
     data: SmartClimateData
@@ -279,6 +298,7 @@ class SmartClimateCoordinator(DataUpdateCoordinator[SmartClimateData]):
             update_interval=timedelta(seconds=UPDATE_INTERVAL_SECONDS),
         )
         self.entry = entry
+        self.hub_device_id: str | None = None
         self._unsub_state: CALLBACK_TYPE | None = None
         self._tracked: frozenset[str] = frozenset()
         # Post-restart warm-up bookkeeping: when we started, whether we've yet
@@ -298,6 +318,10 @@ class SmartClimateCoordinator(DataUpdateCoordinator[SmartClimateData]):
 
         # All mutable per-device state, one DeviceRuntime per managed entity.
         self._devices: dict[str, DeviceRuntime] = {}
+        # Per-area mute/boost state and live offset writers (room climate <->
+        # area offset number sync without double refreshes).
+        self._areas: dict[str, AreaControlState] = {}
+        self._area_offset_writers: dict[str, Callable[[float], None]] = {}
         # The last cycle's decisions, replaced wholesale every control run (so
         # a removed device's decision doesn't linger in reasons/diagnostics).
         self.last_decisions: dict[str, DeviceDecision] = {}
@@ -546,6 +570,141 @@ class SmartClimateCoordinator(DataUpdateCoordinator[SmartClimateData]):
     def enabled_presets(self) -> list[str]:
         """Named presets the user chose to expose (default: all)."""
         return enabled_presets(self._options)
+
+    @property
+    def expose_area_climates(self) -> bool:
+        """Whether to create per-area child devices and climate entities."""
+        value = self._options.get(CONF_EXPOSE_AREA_CLIMATES)
+        return value if isinstance(value, bool) else True
+
+    @callback
+    def managed_area_ids(self) -> list[str]:
+        """Distinct areas (in device order) that contain a managed device."""
+        seen: set[str] = set()
+        ordered: list[str] = []
+        for entity_id in self.device_ids:
+            area_id = resolve_area_id(self.hass, entity_id)
+            if area_id is not None and area_id not in seen:
+                seen.add(area_id)
+                ordered.append(area_id)
+        return ordered
+
+    @callback
+    def area_name(self, area_id: str) -> str:
+        """Human-readable name for a Home Assistant area id."""
+        area = ar.async_get(self.hass).async_get_area(area_id)
+        return area.name if area is not None else area_id
+
+    @callback
+    def area_trv_ids(self, area_id: str) -> list[str]:
+        """Return managed TRVs belonging to ``area_id``."""
+        return [
+            eid for eid in self.trv_ids if resolve_area_id(self.hass, eid) == area_id
+        ]
+
+    @callback
+    def area_ac_ids(self, area_id: str) -> list[str]:
+        """Return managed ACs belonging to ``area_id``."""
+        return [
+            eid for eid in self.ac_ids if resolve_area_id(self.hass, eid) == area_id
+        ]
+
+    @callback
+    def area_device_ids(self, area_id: str) -> list[str]:
+        """All managed climate entities belonging to ``area_id``."""
+        return [*self.area_trv_ids(area_id), *self.area_ac_ids(area_id)]
+
+    @callback
+    def _area_state(self, area_id: str) -> AreaControlState:
+        if (state := self._areas.get(area_id)) is None:
+            state = self._areas[area_id] = AreaControlState()
+        return state
+
+    @callback
+    def is_area_enabled(self, area_id: str) -> bool:
+        """Whether ``area_id`` is active (``False`` = muted via room climate)."""
+        state = self._areas.get(area_id)
+        return True if state is None else state.enabled
+
+    @callback
+    def set_area_enabled(self, area_id: str, *, enabled: bool) -> None:
+        """Record whether ``area_id`` is muted or following the master."""
+        self._area_state(area_id).enabled = enabled
+
+    @callback
+    def area_boost_direction(self, area_id: str) -> str | None:
+        """Active room-local boost direction (``heat`` / ``cool``) or ``None``."""
+        state = self._areas.get(area_id)
+        return None if state is None else state.boost_direction
+
+    @callback
+    def set_area_boost(self, area_id: str, direction: str | None) -> None:
+        """Set or clear the room-local boost direction for ``area_id``."""
+        self._area_state(area_id).boost_direction = direction
+
+    @callback
+    def register_area_offset_writer(
+        self, area_id: str, writer: Callable[[float], None]
+    ) -> CALLBACK_TYPE:
+        """Register the live writer of ``area_id``'s band-offset number."""
+        self._area_offset_writers[area_id] = writer
+
+        @callback
+        def _unregister() -> None:
+            if self._area_offset_writers.get(area_id) is writer:
+                del self._area_offset_writers[area_id]
+
+        return _unregister
+
+    @callback
+    def set_area_offset(self, area_id: str, value: float) -> float:
+        """Update ``area_id``'s persisted band offset without triggering a refresh."""
+        clamped = clamp(value, -AREA_BAND_OFFSET_LIMIT, AREA_BAND_OFFSET_LIMIT)
+        if (writer := self._area_offset_writers.get(area_id)) is not None:
+            writer(clamped)
+        return clamped
+
+    @callback
+    def master_hvac_mode(self) -> str:
+        """Return the current HVAC mode of the whole-home master climate entity."""
+        return self._desired()[0]
+
+    @callback
+    def master_base_band(self) -> Band:
+        """Return the master's user-set base band (before adaptation)."""
+        return self._desired()[1]
+
+    @callback
+    def master_preset(self) -> str:
+        """Return the current preset mode of the whole-home master climate entity."""
+        entity_id = er.async_get(self.hass).async_get_entity_id(
+            "climate", DOMAIN, self.entry.entry_id
+        )
+        state = self.hass.states.get(entity_id) if entity_id else None
+        if state is None:
+            return DEFAULT_PRESET
+        preset = state.attributes.get("preset_mode")
+        return preset if isinstance(preset, str) else DEFAULT_PRESET
+
+    @callback
+    def master_display_band(self) -> Band:
+        """Master band as displayed (adaptive cooling shift folded in when active)."""
+        _, base = self._desired()
+        settings = self.current_settings()
+        if (
+            self.master_preset() == PRESET_BOOST
+            or not settings.adaptive_cooling_comfort
+        ):
+            return base
+        heat, cool = adaptive_band(
+            base.heat_edge,
+            base.cool_edge,
+            self.running_mean_outdoor,
+            settings.adaptive_cooling_comfort_max_shift,
+            bias=settings.adaptive_cooling_comfort_onset_bias,
+            response=settings.adaptive_cooling_comfort_response,
+        )
+        return Band(heat_edge=heat, cool_edge=cool)
 
     @property
     def outdoor_sensor(self) -> str | None:
@@ -1182,12 +1341,10 @@ class SmartClimateCoordinator(DataUpdateCoordinator[SmartClimateData]):
         return self._adaptation.adaptive_band_high
 
     @callback
-    def hvac_action_reason(self) -> str:
-        """Return a single headline reason for the current heat/cool/idle state."""
-        hvac_mode, _ = self._desired()
+    def _headline_reason(self, hvac_mode: str, decisions: list[DeviceDecision]) -> str:
+        """Summarize a slice of per-device decisions into one reason code."""
         if hvac_mode == HVACMode.OFF:
             return "off"
-        decisions = list(self.last_decisions.values())
         if not decisions:
             return "idle"
         reasons = {d.reason for d in decisions}
@@ -1202,12 +1359,27 @@ class SmartClimateCoordinator(DataUpdateCoordinator[SmartClimateData]):
             "window_open",
             "outdoor_gating",
             "manual_override",
+            "room_off",
             "unavailable",
             "no_data",
         ):
             if reason in reasons:
                 return reason
         return "idle"
+
+    @callback
+    def hvac_action_reason(self) -> str:
+        """Return a single headline reason for the current heat/cool/idle state."""
+        hvac_mode, _ = self._desired()
+        return self._headline_reason(hvac_mode, list(self.last_decisions.values()))
+
+    @callback
+    def area_action_reason(self, area_id: str) -> str:
+        """Return the headline reason scoped to devices in ``area_id``."""
+        hvac_mode, _ = self._desired()
+        area_devices = set(self.area_device_ids(area_id))
+        decisions = [d for eid, d in self.last_decisions.items() if eid in area_devices]
+        return self._headline_reason(hvac_mode, decisions)
 
     @callback
     def device_reasons(self) -> dict[str, str]:
@@ -1237,7 +1409,7 @@ class SmartClimateCoordinator(DataUpdateCoordinator[SmartClimateData]):
             return "idle"
         if decision.reason == "unavailable":
             return "unavailable"
-        if decision.reason == "master_off":
+        if decision.reason in ("master_off", "room_off"):
             return "off"
         if decision.demand is Demand.HEAT:
             return "heating"
@@ -1395,7 +1567,32 @@ class SmartClimateCoordinator(DataUpdateCoordinator[SmartClimateData]):
         impossible to desynchronize when calibration adds extra writes.
         """
         runtime = self._runtime(entity_id)
-        offset = area_band_offset(self.hass, self.entry.entry_id, reading.area_id)
+        area_id = reading.area_id
+        offset = area_band_offset(self.hass, self.entry.entry_id, area_id)
+        room_off = area_id is not None and not self.is_area_enabled(area_id)
+        effective_global = global_input
+        if (
+            area_id is not None
+            and (boost_dir := self.area_boost_direction(area_id)) is not None
+        ):
+            # Room-local boost pushes only this room's demanded edge without
+            # mutating its persisted offset or letting adaptive cooling comfort
+            # water down an explicit cool boost.
+            boost_offset = clamped_number_value(
+                self.hass, self.entry.entry_id, "boost_offset"
+            )
+            source_band = ctx.base_band if boost_dir == "cool" else ctx.band
+            b_heat, b_cool = push_band_edge(
+                source_band.heat_edge,
+                source_band.cool_edge,
+                direction=boost_dir,
+                offset=boost_offset,
+                min_temp=MIN_TEMP,
+                max_temp=MAX_TEMP,
+            )
+            boosted_band = Band(heat_edge=b_heat, cool_edge=b_cool)
+            effective_global = replace(global_input, band=boosted_band)
+            ctx = replace(ctx, band=boosted_band)
         decision = decide(
             DeviceInput(
                 key=entity_id,
@@ -1407,8 +1604,9 @@ class SmartClimateCoordinator(DataUpdateCoordinator[SmartClimateData]):
                 other_window_open=other_window_open,
                 previous=runtime.demand,
                 offset=offset,
+                room_off=room_off,
             ),
-            global_input,
+            effective_global,
         )
         runtime.demand = decision.demand
         if not reading.available:
@@ -1543,7 +1741,12 @@ class SmartClimateCoordinator(DataUpdateCoordinator[SmartClimateData]):
             drain_blocking=self._drain_blocking(settings),
         )
         ctx = CycleContext(
-            settings=settings, band=band, outdoor=outdoor, dt_min=dt_min, data=data
+            settings=settings,
+            band=band,
+            base_band=base_band,
+            outdoor=outdoor,
+            dt_min=dt_min,
+            data=data,
         )
         trvs = set(self.trv_ids)
         # Debounced window-open per device, plus the set of areas with a window
@@ -1653,6 +1856,18 @@ class SmartClimateCoordinator(DataUpdateCoordinator[SmartClimateData]):
     ) -> None:
         """End every active override (the user reasserted whole-home intent)."""
         self._supervisor.clear_overrides(self._devices, reason, context=context)
+
+    @callback
+    def clear_area_overrides(
+        self, area_id: str, reason: str, *, context: Context | None = None
+    ) -> None:
+        """End active overrides on devices belonging to ``area_id`` only."""
+        self._supervisor.clear_overrides(
+            self._devices,
+            reason,
+            entity_ids=set(self.area_device_ids(area_id)),
+            context=context,
+        )
 
     # --- Services / maintenance ---------------------------------------------
 

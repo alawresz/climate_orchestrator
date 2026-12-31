@@ -5,68 +5,57 @@
 
 ## Context
 
-A radiator valve's built-in temperature sensor sits on the hot radiator, so it
-reads warmer than the room and closes the valve before the room is actually
-warm. Three things are true at once: (1) users have wildly different TRV
-hardware and trust levels, (2) some valves expose a `local_temperature_calibration`
-number, some expose a raw `valve_opening_degree`, some expose neither, and (3)
-a radiator + room is a slow, lagged thermal system where naive bang-bang control
-overshoots and oscillates.w
+The sensor in a radiator valve is next to the hot radiator. It reads warmer than the room, so
+the valve closes too early. There are three problems:
 
-We need a way to drive valves well *without* assuming any one capability is
-present, and without forcing every user onto a complex control mode.
+1. Users have many different TRVs.
+2. Some valves have a `local_temperature_calibration` number, some have a
+   `valve_opening_degree` number, and some have neither.
+3. A room with a radiator reacts slowly, so simple on/off control goes over the target and then
+   under it.
+
+The solution must not need one specific capability, and it must not force a complex mode on
+every user.
 
 ## Decision
 
-Offer **three calibration modes**, selectable per install (the
-`TRV calibration mode` select), in increasing order of capability and ambition:
+Offer **three calibration modes** (the `TRV calibration mode` select):
 
-- **`target` (default, safe).** Command the valve to the band's heat target and
-  trust its own loop. Works on any climate entity; inherits the TRV's sensor
-  bias. The recommended starting point.
-- **`offset`.** Write `local_temperature_calibration = room − TRV's own reading`
-  so the valve's internal loop regulates to the *room* temperature. Needs a
-  calibration number.
-- **`mpc`.** Drive the `valve_opening_degree` directly with **model-predictive
-  control**: a first-order per-room thermal model (`dT/dt = gain·valve − loss·(room − outdoor)`) whose `gain`/`loss` are learned online by
-  least-squares system identification (SciPy), a Kalman filter to smooth the
-  slow/noisy sensor between updates, and a short look-ahead optimiser (which
-  also consumes the weather forecast for preconditioning).
+- **`target` (default, safe).** The valve gets the heat target and controls itself. This works
+  with every climate entity but does not correct the sensor.
+- **`offset`.** Write `local_temperature_calibration = room − TRV's own reading`, so that the
+  valve controls to the temperature of the *room*. This needs a calibration number.
+- **`mpc`.** Control the `valve_opening_degree` with **model-predictive control**. A first-order
+  model of each room (`dT/dt = gain·valve − loss·(room − outdoor)`) learns `gain` and `loss` with
+  least squares (SciPy). A Kalman filter smooths the sensor, and an optimiser looks some minutes
+  ahead. It can also use the weather forecast.
 
-Default to the mode that always works; let users opt up.
-
-For *why MPC rather than a PID*: the plant is slow and lagged with a large
-measurable disturbance (outdoor temperature). A learned first-order model with
-look-ahead handles the lag and feed-forwards the disturbance directly; a PID
-would need careful per-room retuning and still lacks feed-forward. The model is
-also introspectable — `gain`/`loss` surface as diagnostics — where PID gains are
-opaque.
+*Why MPC and not a PID?* The room reacts slowly, and the outdoor temperature has a large effect
+that we can measure. The model includes both. A PID needs tuning for each room and does not use
+the outdoor temperature. The user can also understand `gain` and `loss` in the diagnostics, but
+not the gains of a PID.
 
 ## Options Considered
 
 | Option                    | Pros                                                             | Cons                                                   |
 | ------------------------- | ---------------------------------------------------------------- | ------------------------------------------------------ |
-| Single `target` mode only | Trivial; universal                                               | Inherits TRV sensor bias; no path to better control    |
-| `target` + `offset` only  | Fixes the bias cheaply                                           | Still bang-bang; needs a calibration number            |
-| Add `mpc` (chosen)        | Handles lag + outdoor feed-forward; introspectable; best comfort | SciPy dependency; learning code to maintain and harden |
-| PID instead of MPC        | Familiar                                                         | Per-room tuning; no feed-forward; opaque gains         |
+| Single `target` mode only | Simple; works everywhere                                         | Does not correct the sensor of the TRV                 |
+| `target` + `offset` only  | Corrects the sensor                                              | Still on/off control; needs a calibration number       |
+| Add `mpc` (chosen)        | Includes the delay and the outdoor temperature; can be inspected | SciPy dependency; more code to maintain                |
+| PID instead of MPC        | Well known                                                       | Tuning for each room; does not use outdoor temperature |
 
 ## Consequences
 
-- **Easier:** users get a safe default and a clear upgrade path; MPC's learned
-  parameters are observable and persisted across restarts.
-- **Harder:** the MPC path carries real numerical risk (system identification,
-  matrix conditioning) — mitigated by the pure-core test discipline
-  ([ADR-0002](0002-pure-control-core.md)), Hypothesis properties, and explicit
-  numerical hardening; SciPy runs in an executor to keep the event loop free.
-- **Discovery** of the per-mode `number` entities is by name hint, now folded
-  into device profiles ([ADR-0001](0001-device-profiles.md)).
-- **Known limitation / to revisit:** the model learns a single `gain`, so it
-  assumes a constant radiator output and is mis-specified for
-  weather-compensated hydronic systems (district heating, outdoor-reset
-  boilers), where the same valve opening emits more heat in colder weather.
-  Comfort still holds (closed-loop, rolling re-fit), but the fit degrades; a
-  [poor-fit repair](../reference/troubleshooting.md#repairs) flags it and
-  `offset` mode is the recommended fallback. The proper fix is an optional
-  supply-temperature input changing the heat term to `k·valve·(supply − room)`,
-  deferred until there's demand and a sensor to drive it.
+- **Easier:** users start with a safe default and can change to a better mode. The learned
+  parameters are visible and stay after a restart.
+- **Harder:** the MPC calculations can fail numerically. The pure core
+  ([ADR-0002](0002-pure-control-core.md)), the Hypothesis tests and limits in the code reduce
+  this risk. SciPy runs in an executor, so it does not block the event loop.
+- **Discovery:** the `number` entities are found by name hints, now in the device profiles
+  ([ADR-0001](0001-device-profiles.md)).
+- **Known limitation:** the model has one `gain` and thus assumes a constant radiator output.
+  This is wrong for weather-compensated systems (district heating, outdoor-reset boilers), where
+  the water is hotter in cold weather. The room still reaches its target, but the model fits less
+  well. A [repair notice](../reference/troubleshooting.md#repairs) tells the user, and `offset`
+  mode is then better. A model with the water temperature, `k·valve·(supply − room)`, can come
+  later if users need it and have a sensor for it.

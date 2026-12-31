@@ -6,7 +6,7 @@ from typing import TYPE_CHECKING
 
 from homeassistant.components.number import NumberMode, RestoreNumber
 from homeassistant.const import EntityCategory, UnitOfTemperature
-from homeassistant.helpers import area_registry as ar
+from homeassistant.core import CALLBACK_TYPE, callback
 
 from .const import (
     AREA_BAND_OFFSET_DEFAULT,
@@ -14,8 +14,7 @@ from .const import (
     PRESET_BOOST,
     TARGET_TEMP_STEP,
 )
-from .entity import hub_device_info
-from .sensing.registry import resolve_area_id
+from .entity import area_device_info, hub_device_info
 from .settings import (
     AC_DRAIN_NUMBER_SETTINGS,
     BOOST_NUMBER_SETTINGS,
@@ -38,22 +37,8 @@ if TYPE_CHECKING:
 PARALLEL_UPDATES = 0
 
 
-def _managed_area_ids(
-    hass: HomeAssistant, coordinator: SmartClimateCoordinator
-) -> list[str]:
-    """Distinct areas (in device order) that contain a managed device."""
-    seen: set[str] = set()
-    ordered: list[str] = []
-    for entity_id in coordinator.device_ids:
-        area_id = resolve_area_id(hass, entity_id)
-        if area_id is not None and area_id not in seen:
-            seen.add(area_id)
-            ordered.append(area_id)
-    return ordered
-
-
 async def async_setup_entry(
-    hass: HomeAssistant,
+    _hass: HomeAssistant,
     entry: SmartClimateConfigEntry,
     async_add_entities: AddConfigEntryEntitiesCallback,
 ) -> None:
@@ -80,11 +65,12 @@ async def async_setup_entry(
             *drain_settings,
         )
     ]
-    area_reg = ar.async_get(hass)
-    for area_id in _managed_area_ids(hass, coordinator):
-        area = area_reg.async_get_area(area_id)
-        name = area.name if area is not None else area_id
-        entities.append(SmartClimateAreaOffsetNumber(coordinator, area_id, name))
+    entities.extend(
+        SmartClimateAreaOffsetNumber(
+            coordinator, area_id, coordinator.area_name(area_id)
+        )
+        for area_id in coordinator.managed_area_ids()
+    )
     async_add_entities(entities)
 
 
@@ -147,10 +133,41 @@ class SmartClimateAreaOffsetNumber(_RestoredSettingNumber):
         area_id: str,
         area_name: str,
     ) -> None:
-        """Initialise for one area."""
+        """Initialise for one area (attached to its area child device if enabled)."""
         self._coordinator = coordinator
+        self._area_id = area_id
+        self._unsub_writer: CALLBACK_TYPE | None = None
         key = area_offset_key(area_id)
         self._attr_unique_id = f"{coordinator.entry.entry_id}_{key}"
         self._attr_translation_placeholders = {"area": area_name}
         self._attr_native_value = AREA_BAND_OFFSET_DEFAULT
-        self._attr_device_info = hub_device_info(coordinator.entry.entry_id)
+        self._attr_device_info = (
+            area_device_info(
+                coordinator.entry.entry_id,
+                area_id,
+                area_name,
+                hub_device_id=coordinator.hub_device_id,
+            )
+            if coordinator.expose_area_climates
+            else hub_device_info(coordinator.entry.entry_id)
+        )
+
+    @callback
+    def _write_offset_from_climate(self, value: float) -> None:
+        """Update the persisted offset without triggering a second refresh."""
+        self._attr_native_value = value
+        self.async_write_ha_state()
+
+    async def async_added_to_hass(self) -> None:
+        """Restore the offset and register the live writer with the coordinator."""
+        await super().async_added_to_hass()
+        self._unsub_writer = self._coordinator.register_area_offset_writer(
+            self._area_id, self._write_offset_from_climate
+        )
+
+    async def async_will_remove_from_hass(self) -> None:
+        """Unregister the writer on unload/reload."""
+        if self._unsub_writer is not None:
+            self._unsub_writer()
+            self._unsub_writer = None
+        await super().async_will_remove_from_hass()
