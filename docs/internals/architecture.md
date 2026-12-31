@@ -50,7 +50,8 @@ target, preset, mode or setting changes, and every 60 s (`UPDATE_INTERVAL_SECOND
 bus events and entity updates, so the logbook can show the cause. `WindowMonitor` and
 `DrainMonitor` keep the context during their delay. The coordinator clears the context
 at the end of the cycle and when a boost ends. Otherwise, a later 60 s cycle would show
-the wrong cause.
+the wrong cause. If a user or an automation waits for the current cycle to end, a sensor event
+does not replace it as the cause of the next cycle.
 
 ### One control cycle
 

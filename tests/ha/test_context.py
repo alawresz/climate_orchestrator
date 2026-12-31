@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 from collections.abc import Callable
 from datetime import timedelta
 from unittest.mock import AsyncMock, patch
@@ -11,6 +12,8 @@ from homeassistant.auth.models import User
 from homeassistant.components.climate import (
     ATTR_FAN_MODE,
     ATTR_HVAC_MODE,
+    ATTR_TARGET_TEMP_HIGH,
+    ATTR_TARGET_TEMP_LOW,
     SERVICE_SET_FAN_MODE,
     SERVICE_SET_HVAC_MODE,
     SERVICE_SET_TEMPERATURE,
@@ -23,6 +26,7 @@ from homeassistant.core import Context, HomeAssistant
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.entity_component import EntityComponent
+import pytest
 from pytest_homeassistant_custom_component.common import (
     MockConfigEntry,
     async_capture_events,
@@ -34,6 +38,7 @@ from custom_components.climate_orchestrator.const import (
     CONF_AC_DRAIN_SENSOR,
     CONF_ACS,
     CONF_TRVS,
+    DEFAULT_PRESETS,
     DEFAULT_TITLE,
     DOMAIN,
     EVENT_CLIMATE_ORCHESTRATOR,
@@ -45,6 +50,11 @@ from custom_components.climate_orchestrator.const import (
     SERVICE_RUN_VALVE_MAINTENANCE,
 )
 from custom_components.climate_orchestrator.coordinator import SmartClimateCoordinator
+from custom_components.climate_orchestrator.models import (
+    DeviceReading,
+    SmartClimateData,
+)
+from custom_components.climate_orchestrator.windows import WindowMonitor
 from tests.conftest import AC_ENTITY, AREA_TEMP_SENSOR, TRV_ENTITY
 from tests.ha.helpers import TRV_ATTRS
 
@@ -567,3 +577,122 @@ async def test_cycle_context_cleared_if_cycle_raises(
         await coordinator.async_refresh_with_context(ctx)
     assert coordinator.last_update_success is False
     assert coordinator.cycle_context is None
+
+
+@pytest.mark.parametrize(
+    "waiting", [Context(user_id="alice"), Context(parent_id="automation")]
+)
+async def test_sensor_event_does_not_replace_a_waiting_cause(
+    hass: HomeAssistant, init_integration: MockConfigEntry, waiting: Context
+) -> None:
+    """The second call waits for the cycle of the first one, and an event comes in."""
+    coordinator: SmartClimateCoordinator = init_integration.runtime_data
+    first = Context(user_id="bob")
+    causes: list[Context | None] = []
+    gate = asyncio.Event()
+
+    async def _cycle() -> SmartClimateData:
+        causes.append(coordinator.cycle_context)
+        await gate.wait()
+        return coordinator.data
+
+    with patch.object(coordinator, "_async_run_cycle", side_effect=_cycle):
+        calls = [
+            hass.async_create_task(coordinator.async_refresh_with_context(cause))
+            for cause in (first, waiting)
+        ]
+        await asyncio.sleep(0)
+        hass.states.async_set(AREA_TEMP_SENSOR, "18.0", {"device_class": "temperature"})
+        await asyncio.sleep(0)
+        gate.set()
+        await asyncio.gather(*calls)
+        await hass.async_block_till_done()
+    assert causes[:2] == [first, waiting]
+
+
+async def test_window_recheck_uses_the_newly_opened_rooms_context(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """A second room's grace expiry uses its own context, not an earlier open room's."""
+    seen: list[Context | None] = []
+    now = 100.0
+    monitor = WindowMonitor(hass, lambda: seen.append(monitor.recheck_context))
+    ctx_kitchen = Context(user_id="kitchen_user")
+    ctx_bedroom = Context(user_id="bedroom_user")
+    kitchen = DeviceReading(
+        "climate.k", True, "kitchen", None, None, 20.0, None, window_open=True
+    )
+    bedroom = DeviceReading(
+        "climate.b", True, "bedroom", None, None, 20.0, None, window_open=True
+    )
+
+    with patch(
+        "custom_components.climate_orchestrator.windows.time.monotonic",
+        side_effect=lambda: now,
+    ):
+        monitor.suppresses(kitchen, 60.0, context=ctx_kitchen)
+        now = 161.0
+        freezer.tick(timedelta(seconds=61))
+        async_fire_time_changed(hass)
+        await hass.async_block_till_done()
+        assert seen == [ctx_kitchen]
+        assert monitor.recheck_context is None
+
+        # Kitchen stays open; bedroom opens later and its grace expires.
+        now = 200.0
+        monitor.suppresses(kitchen, 60.0, context=None)
+        monitor.suppresses(bedroom, 60.0, context=ctx_bedroom)
+        assert monitor.recheck_context is ctx_bedroom
+        now = 261.0
+        freezer.tick(timedelta(seconds=61))
+        async_fire_time_changed(hass)
+        await hass.async_block_till_done()
+        assert seen == [ctx_kitchen, ctx_bedroom]
+    monitor.shutdown()
+
+
+async def test_area_climate_target_propagates_context_to_offset_number(
+    hass: HomeAssistant,
+    hass_admin_user: User,
+    init_integration: MockConfigEntry,
+    living_area: str,
+    entity_id_for: Callable[[str, str], str],
+) -> None:
+    """Changing a room thermostat's target attributes the offset-number update."""
+    cid = init_integration.entry_id
+    room_id = entity_id_for("climate", f"{cid}_area_climate_{living_area}")
+    offset_id = entity_id_for("number", f"{cid}_area_offset_{living_area}")
+
+    low, high = DEFAULT_PRESETS["home"]
+    user_ctx = Context(user_id=hass_admin_user.id)
+    await hass.services.async_call(
+        CLIMATE_DOMAIN,
+        SERVICE_SET_TEMPERATURE,
+        {
+            ATTR_ENTITY_ID: room_id,
+            ATTR_TARGET_TEMP_LOW: low + 1.0,
+            ATTR_TARGET_TEMP_HIGH: high,
+        },
+        blocking=True,
+        context=user_ctx,
+    )
+    await hass.async_block_till_done()
+    offset_state = hass.states.get(offset_id)
+    assert offset_state is not None
+    assert float(offset_state.state) == 1.0
+    assert offset_state.context.id == user_ctx.id
+
+    # Calling without a user context must not reuse the previous user's context.
+    component: EntityComponent = hass.data["entity_components"][CLIMATE_DOMAIN]
+    room_entity = component.get_entity(room_id)
+    assert room_entity is not None
+    room_entity.async_set_context(None)
+    await room_entity.async_set_temperature(
+        target_temp_low=low + 2.0, target_temp_high=high + 1.0
+    )
+    await hass.async_block_till_done()
+    offset_state = hass.states.get(offset_id)
+    assert offset_state is not None
+    assert float(offset_state.state) == 2.0
+    assert offset_state.context.id != user_ctx.id

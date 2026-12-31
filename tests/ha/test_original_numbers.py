@@ -6,10 +6,13 @@ from collections.abc import Callable
 from typing import Any
 
 from homeassistant.const import ATTR_ENTITY_ID, STATE_UNAVAILABLE
-from homeassistant.core import HomeAssistant, ServiceCall
+from homeassistant.core import HomeAssistant, ServiceCall, State
 from homeassistant.helpers import entity_registry as er
 import pytest
-from pytest_homeassistant_custom_component.common import MockConfigEntry
+from pytest_homeassistant_custom_component.common import (
+    MockConfigEntry,
+    mock_restore_cache,
+)
 
 from custom_components.climate_orchestrator.const import CONF_TRVS
 from tests.conftest import AREA_TEMP_SENSOR, TRV_ENTITY
@@ -225,9 +228,11 @@ async def test_upgrade_does_not_take_our_own_writes_for_the_users(
     await hass.config_entries.async_unload(cid)
     del hass_storage[f"climate_orchestrator.{cid}.trv_numbers"]
 
+    mock_restore_cache(
+        hass, [State(entity_id_for("select", f"{cid}_calibration_mode"), mode)]
+    )
     await hass.config_entries.async_setup(cid)
     await hass.async_block_till_done()
-    await select_calibration_mode(hass, cid, mode)
     await set_desired_preset(hass, entity_id_for("climate", cid))
     await refresh(hass, config_entry)
     written.clear()
@@ -252,9 +257,11 @@ async def test_upgrade_waits_until_both_limits_are_readable(
     hass.states.async_set(AREA_TEMP_SENSOR, "17.0")
     await hass.config_entries.async_unload(cid)
     del hass_storage[f"climate_orchestrator.{cid}.trv_numbers"]
+    mock_restore_cache(
+        hass, [State(entity_id_for("select", f"{cid}_calibration_mode"), "mpc")]
+    )
     await hass.config_entries.async_setup(cid)
     await hass.async_block_till_done()
-    await select_calibration_mode(hass, cid, "mpc")
     await set_desired_preset(hass, entity_id_for("climate", cid))
     await refresh(hass, config_entry)
     assert written == []

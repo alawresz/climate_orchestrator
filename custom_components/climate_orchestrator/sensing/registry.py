@@ -31,7 +31,7 @@ from ..util import as_float, sensor_celsius
 from .aggregate import mean_or_none
 
 if TYPE_CHECKING:
-    from collections.abc import Callable
+    from collections.abc import Callable, Collection
     from datetime import datetime
 
 # binary_sensor device classes that count as a window/door being open.
@@ -179,13 +179,15 @@ def build_snapshot(
     max_age_seconds: float = 0.0,
     now: datetime | None = None,
     last_decimal: dict[str, float] | None = None,
+    muted_areas: Collection[str] = (),
 ) -> SmartClimateData:
     """Build the per-cycle snapshot from the current HA state.
 
     Area sensors older than ``max_age_seconds`` are treated as missing and
     collected into ``stale_sensors`` (so a frozen sensor doesn't drive control).
     ``last_decimal`` is the caller's memory between snapshots for
-    ``_undo_truncation``.
+    ``_undo_truncation``. ``muted_areas`` do not count in the home average,
+    unless no other area has a reading.
     """
     area_reg = ar.async_get(hass)
     when = now if now is not None else dt_util.utcnow()
@@ -249,15 +251,28 @@ def build_snapshot(
             window_open=window_open,
         )
 
+    active_sensors = {
+        sensor
+        for reading in readings.values()
+        if reading.area_id not in muted_areas
+        for sensor in (reading.area_temperature_sensor, reading.area_humidity_sensor)
+    }
+
+    def average(
+        sensors: set[str], read: Callable[[str | None], float | None]
+    ) -> float | None:
+        active = mean_or_none(read(s) for s in sensors & active_sensors)
+        return active if active is not None else mean_or_none(map(read, sensors))
+
     home_avg_temperature, temp_source = _override_or_computed(
         resolve_temperature,
         home_temp_sensor,
-        mean_or_none(resolve_temperature(s) for s in temp_sensors),
+        average(temp_sensors, resolve_temperature),
     )
     home_avg_humidity, humidity_source = _override_or_computed(
         resolve,
         home_humidity_sensor,
-        mean_or_none(resolve(s) for s in humidity_sensors),
+        average(humidity_sensors, resolve),
     )
 
     available = frozenset(eid for eid, r in readings.items() if r.available)

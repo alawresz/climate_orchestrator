@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import asyncio
 from collections.abc import Callable
 from datetime import timedelta
+from unittest.mock import AsyncMock, patch
 
 from freezegun.api import FrozenDateTimeFactory
 from homeassistant.components.climate import (
@@ -46,7 +48,7 @@ from pytest_homeassistant_custom_component.common import (
     async_capture_events,
     async_fire_time_changed,
     async_mock_service,
-    mock_restore_cache,
+    mock_restore_cache_with_extra_data,
 )
 
 from custom_components.climate_orchestrator.const import (
@@ -61,6 +63,8 @@ from custom_components.climate_orchestrator.const import (
     EVENT_CLIMATE_ORCHESTRATOR,
     EVENT_TYPE_BOOST_ENDED,
     EVENT_TYPE_BOOST_STARTED,
+    MAX_TEMP,
+    MIN_TEMP,
     PRESET_BOOST,
     PRESET_FOLLOW_MASTER,
     SERVICE_RESET_MPC_LEARNING,
@@ -450,10 +454,11 @@ async def test_turning_room_on_while_master_off_raises_validation_error(
     living_area: str,
     entity_id_for: Callable[[str, str], str],
 ) -> None:
-    """Turning a room on while master is off raises ServiceValidationError."""
+    """The room keeps the "on", and the error says why nothing happens."""
     cid = init_integration.entry_id
     living_id = entity_id_for("climate", f"{cid}_area_climate_{living_area}")
     assert hass.states.get(living_id).state == HVACMode.OFF
+    await _call(hass, SERVICE_TURN_OFF, living_id)
 
     with pytest.raises(ServiceValidationError) as exc_info:
         await hass.services.async_call(
@@ -463,6 +468,10 @@ async def test_turning_room_on_while_master_off_raises_validation_error(
             blocking=True,
         )
     assert exc_info.value.translation_key == "master_is_off"
+    assert hass.states.get(living_id).attributes["room_enabled"] is True
+
+    await set_desired_preset(hass, entity_id_for("climate", cid))
+    assert hass.states.get(living_id).state == HVACMode.HEAT_COOL
 
 
 async def test_room_mute_restores_across_restart_without_master_off_confusion(
@@ -478,20 +487,23 @@ async def test_room_mute_restores_across_restart_without_master_off_confusion(
     hass.states.async_set(TRV_ENTITY, "off", TRV_ATTRS)
     hass.states.async_set(KITCHEN_TRV, "off", TRV_ATTRS)
 
-    mock_restore_cache(
+    mock_restore_cache_with_extra_data(
         hass,
         [
-            State(
-                "climate.climate_orchestrator", HVACMode.HEAT, {"preset_mode": "home"}
+            (
+                State(
+                    "climate.climate_orchestrator",
+                    HVACMode.HEAT,
+                    {"preset_mode": "home"},
+                ),
+                None,
             ),
-            State(
-                "climate.living_room_thermostat",
-                HVACMode.OFF,
+            (
+                State("climate.living_room_thermostat", HVACMode.OFF),
                 {"room_enabled": True},  # was off only because master was off
             ),
-            State(
-                "climate.kitchen_thermostat",
-                HVACMode.OFF,
+            (
+                State("climate.kitchen_thermostat", HVACMode.OFF),
                 {"room_enabled": False},  # explicitly muted
             ),
         ],
@@ -650,25 +662,21 @@ async def test_room_boost_restore_active_and_expired(
 
     active_until = dt_util.utcnow() + timedelta(minutes=10)
     expired_until = dt_util.utcnow() - timedelta(minutes=5)
-    mock_restore_cache(
+    mock_restore_cache_with_extra_data(
         hass,
         [
-            State(
-                "climate.living_room_thermostat",
-                HVACMode.HEAT_COOL,
+            (
+                State("climate.living_room_thermostat", HVACMode.HEAT_COOL),
                 {
                     "room_enabled": True,
-                    "preset_mode": PRESET_BOOST,
                     "boost_direction": "cool",
                     "boost_until": active_until.isoformat(),
                 },
             ),
-            State(
-                "climate.kitchen_thermostat",
-                HVACMode.HEAT,
+            (
+                State("climate.kitchen_thermostat", HVACMode.HEAT),
                 {
                     "room_enabled": True,
-                    "preset_mode": PRESET_BOOST,
                     "boost_direction": "heat",
                     "boost_until": expired_until.isoformat(),
                 },
@@ -997,3 +1005,629 @@ async def test_removing_all_devices_in_area_prunes_area_entities_and_device(
         )
         is not None
     )
+
+
+# --- Regressions found in review -------------------------------------------------
+
+_TEMP = {"device_class": "temperature"}
+
+
+async def _call(
+    hass: HomeAssistant,
+    service: str,
+    entity_id: str | list[str],
+    domain: str = CLIMATE_DOMAIN,
+    **data: object,
+) -> None:
+    await hass.services.async_call(
+        domain, service, {ATTR_ENTITY_ID: entity_id, **data}, blocking=True
+    )
+    await hass.async_block_till_done()
+
+
+async def _setup_three_room_home(
+    hass: HomeAssistant,
+    living_area: str,
+    register_entity_in_area: Callable[[str, str | None], str],
+    *,
+    kitchen_sensor: str | None = KITCHEN_TEMP_SENSOR,
+) -> tuple[MockConfigEntry, str, str]:
+    """Living Room (TRV) + Kitchen (TRV) + Bedroom (AC only)."""
+    kitchen = _create_area(hass, "Kitchen", kitchen_sensor)
+    bedroom = _create_area(hass, "Bedroom", BEDROOM_TEMP_SENSOR)
+    register_entity_in_area(TRV_ENTITY, living_area)
+    register_entity_in_area(KITCHEN_TRV, kitchen)
+    register_entity_in_area(BEDROOM_AC, bedroom)
+    hass.states.async_set(TRV_ENTITY, "off", TRV_ATTRS)
+    hass.states.async_set(KITCHEN_TRV, "off", TRV_ATTRS)
+    hass.states.async_set(BEDROOM_AC, "off", AC_ATTRS)
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        title=DEFAULT_TITLE,
+        data={CONF_TRVS: [TRV_ENTITY, KITCHEN_TRV], CONF_ACS: [BEDROOM_AC]},
+        entry_id="sc_three_rooms",
+    )
+    entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+    return entry, kitchen, bedroom
+
+
+def _add_valve_number(hass: HomeAssistant, entry: MockConfigEntry, trv: str) -> str:
+    """Give ``trv`` a device with a valve-opening number at 50 %."""
+    device = dr.async_get(hass).async_get_or_create(
+        config_entry_id=entry.entry_id, identifiers={("test", trv)}
+    )
+    ent_reg = er.async_get(hass)
+    ent_reg.async_update_entity(trv, device_id=device.id)
+    name = f"{trv.split('.')[1]}_valve_opening_degree"
+    number = ent_reg.async_get_or_create(
+        "number", "test", name, suggested_object_id=name, device_id=device.id
+    ).entity_id
+    hass.states.async_set(number, "50")
+    return number
+
+
+async def test_services_on_a_room_without_trvs_leave_other_rooms_alone(
+    hass: HomeAssistant,
+    living_area: str,
+    register_entity_in_area: Callable[[str, str | None], str],
+    entity_id_for: Callable[[str, str], str],
+) -> None:
+    """An empty TRV list is an AC-only room, not the whole home."""
+    entry, _, bedroom = await _setup_three_room_home(
+        hass, living_area, register_entity_in_area
+    )
+    coordinator: SmartClimateCoordinator = entry.runtime_data
+    for trv in (TRV_ENTITY, KITCHEN_TRV):
+        runtime(coordinator, trv).mpc = MpcController()
+        _add_valve_number(hass, entry, trv)
+    written = async_mock_service(hass, "number", "set_value")
+    bedroom_id = entity_id_for("climate", f"{entry.entry_id}_area_climate_{bedroom}")
+
+    await _call(hass, SERVICE_RESET_MPC_LEARNING, bedroom_id, DOMAIN)
+    assert runtime(coordinator, TRV_ENTITY).mpc is not None
+    assert runtime(coordinator, KITCHEN_TRV).mpc is not None
+
+    with pytest.raises(ServiceValidationError) as err:
+        await _call(hass, SERVICE_RUN_VALVE_MAINTENANCE, bedroom_id, DOMAIN)
+    assert err.value.translation_key == "no_maintenance_valves"
+    assert written == []
+
+
+async def test_maintenance_on_several_rooms_exercises_each_valve_once(
+    hass: HomeAssistant,
+    living_area: str,
+    register_entity_in_area: Callable[[str, str | None], str],
+    entity_id_for: Callable[[str, str], str],
+) -> None:
+    """Home Assistant makes one parallel call for each targeted room."""
+    entry, kitchen = await _setup_two_room_home(
+        hass, living_area, register_entity_in_area
+    )
+    cid = entry.entry_id
+    numbers = [_add_valve_number(hass, entry, t) for t in (TRV_ENTITY, KITCHEN_TRV)]
+    written = async_mock_service(hass, "number", "set_value")
+    rooms = [
+        entity_id_for("climate", f"{cid}_area_climate_{area}")
+        for area in (living_area, kitchen)
+    ]
+    with patch(
+        "custom_components.climate_orchestrator.coordinator.asyncio.sleep",
+        new=AsyncMock(),
+    ):
+        # The master covers both rooms again, and must not add a second run.
+        await _call(
+            hass,
+            SERVICE_RUN_VALVE_MAINTENANCE,
+            [entity_id_for("climate", cid), *rooms],
+            DOMAIN,
+        )
+        both = [(c.data[ATTR_ENTITY_ID], c.data["value"]) for c in written]
+        written.clear()
+        await _call(hass, SERVICE_RUN_VALVE_MAINTENANCE, rooms, DOMAIN)
+    # Open, close, then the value from before the run.
+    for number in numbers:
+        assert [v for n, v in both if n == number] == [100.0, 0.0, 50.0]
+        assert [
+            c.data["value"] for c in written if c.data[ATTR_ENTITY_ID] == number
+        ] == [100.0, 0.0, 50.0]
+
+
+async def test_room_names_contain_the_area_and_ids_contain_it_once(
+    hass: HomeAssistant,
+    living_area: str,
+    register_entity_in_area: Callable[[str, str | None], str],
+    entity_id_for: Callable[[str, str], str],
+) -> None:
+    """HomeKit and notifications use the friendly name, which has no area."""
+    entry, kitchen = await _setup_two_room_home(
+        hass, living_area, register_entity_in_area
+    )
+    cid = entry.entry_id
+    names = {
+        hass.states.get(entity_id_for("climate", f"{cid}_area_climate_{area}")).name
+        for area in (living_area, kitchen)
+    }
+    assert names == {"Living Room Thermostat", "Kitchen Thermostat"}
+    assert [
+        entity_id_for("climate", f"{cid}_area_climate_{kitchen}"),
+        entity_id_for("number", f"{cid}_area_offset_{kitchen}"),
+        entity_id_for("sensor", f"{cid}_{KITCHEN_TRV}_device_action"),
+        entity_id_for("sensor", f"{cid}_{KITCHEN_TRV}_mpc_learning_status"),
+    ] == [
+        "climate.kitchen_thermostat",
+        "number.kitchen_thermostat_band_offset",
+        "sensor.kitchen_thermostat_trv_kitchen_action",
+        "sensor.kitchen_thermostat_trv_kitchen_mpc_learning_status",
+    ]
+
+
+async def test_room_boost_stops_at_its_own_target(
+    hass: HomeAssistant,
+    living_area: str,
+    register_entity_in_area: Callable[[str, str | None], str],
+    entity_id_for: Callable[[str, str], str],
+) -> None:
+    """One boosted room cannot cool the home average to its boosted target."""
+    entry, _, bedroom = await _setup_three_room_home(
+        hass, living_area, register_entity_in_area
+    )
+    cid = entry.entry_id
+    for sensor in (AREA_TEMP_SENSOR, KITCHEN_TEMP_SENSOR, BEDROOM_TEMP_SENSOR):
+        hass.states.async_set(sensor, "24.0", _TEMP)
+    await set_desired_preset(hass, entity_id_for("climate", cid))
+    bedroom_id = entity_id_for("climate", f"{cid}_area_climate_{bedroom}")
+    await _call(hass, SERVICE_SET_PRESET_MODE, bedroom_id, preset_mode=PRESET_BOOST)
+    boosted = hass.states.get(bedroom_id).attributes
+    assert boosted[ATTR_TEMPERATURE] == _HOME_COOL - BOOST_OFFSET_DEFAULT
+    assert boosted[ATTR_HVAC_ACTION] == HVACAction.COOLING
+
+    hass.states.async_set(BEDROOM_TEMP_SENSOR, "22.0", _TEMP)
+    await refresh(hass, entry)
+    assert hass.states.get(bedroom_id).attributes[ATTR_HVAC_ACTION] == HVACAction.IDLE
+
+
+@pytest.mark.parametrize("previous", ["home", "manual"])
+async def test_room_boost_does_not_add_to_a_home_boost(
+    hass: HomeAssistant,
+    living_area: str,
+    register_entity_in_area: Callable[[str, str | None], str],
+    entity_id_for: Callable[[str, str], str],
+    previous: str,
+) -> None:
+    """Card and control both use one push, also from a manual band."""
+    entry, kitchen = await _setup_two_room_home(
+        hass, living_area, register_entity_in_area
+    )
+    cid = entry.entry_id
+    for sensor in (AREA_TEMP_SENSOR, KITCHEN_TEMP_SENSOR):
+        hass.states.async_set(sensor, "18.0", _TEMP)
+    master_id = entity_id_for("climate", cid)
+    await set_desired_preset(hass, master_id)
+    heat = _HOME_HEAT
+    if previous == "manual":
+        heat = 19.0
+        await _call(
+            hass,
+            SERVICE_SET_TEMPERATURE,
+            master_id,
+            target_temp_low=heat,
+            target_temp_high=_HOME_COOL,
+        )
+    await _call(hass, SERVICE_SET_PRESET_MODE, master_id, preset_mode=PRESET_BOOST)
+    kitchen_id = entity_id_for("climate", f"{cid}_area_climate_{kitchen}")
+    boosted = heat + BOOST_OFFSET_DEFAULT
+    assert hass.states.get(kitchen_id).attributes[ATTR_TEMPERATURE] == boosted
+
+    setpoints = async_mock_service(hass, CLIMATE_DOMAIN, SERVICE_SET_TEMPERATURE)
+    hass.states.async_set(KITCHEN_TRV, "heat", {**TRV_ATTRS, "temperature": 10.0})
+    await _call(hass, SERVICE_SET_PRESET_MODE, kitchen_id, preset_mode=PRESET_BOOST)
+    assert hass.states.get(kitchen_id).attributes[ATTR_TEMPERATURE] == boosted
+    # The 0.3 tolerance on top is rounded to the TRV's 0.5 step.
+    assert [
+        c.data[ATTR_TEMPERATURE]
+        for c in setpoints
+        if KITCHEN_TRV in c.data[ATTR_ENTITY_ID]
+    ][-1] == boosted + 0.5
+
+
+async def test_room_heat_boost_replaces_a_home_cool_boost(
+    hass: HomeAssistant,
+    living_area: str,
+    register_entity_in_area: Callable[[str, str | None], str],
+    entity_id_for: Callable[[str, str], str],
+) -> None:
+    """Without this the room gets a band with no width, and heats and cools in turn."""
+    entry, _ = await _setup_two_room_home(hass, living_area, register_entity_in_area)
+    cid = entry.entry_id
+    hass.states.async_set(AREA_TEMP_SENSOR, "18.0", _TEMP)
+    hass.states.async_set(KITCHEN_TEMP_SENSOR, "30.0", _TEMP)
+    master_id = entity_id_for("climate", cid)
+    await set_desired_preset(hass, master_id)
+    await _call(hass, SERVICE_SET_PRESET_MODE, master_id, preset_mode=PRESET_BOOST)
+    assert hass.states.get(master_id).attributes["boost_direction"] == "cool"
+
+    living_id = entity_id_for("climate", f"{cid}_area_climate_{living_area}")
+    await _call(hass, SERVICE_SET_PRESET_MODE, living_id, preset_mode=PRESET_BOOST)
+    living = hass.states.get(living_id).attributes
+    assert living["boost_direction"] == "heat"
+    assert living[ATTR_TARGET_TEMP_LOW] == _HOME_HEAT + BOOST_OFFSET_DEFAULT
+    assert living[ATTR_TARGET_TEMP_HIGH] == _HOME_COOL
+
+
+async def test_muted_room_does_not_drive_the_others(
+    hass: HomeAssistant,
+    living_area: str,
+    register_entity_in_area: Callable[[str, str | None], str],
+    entity_id_for: Callable[[str, str], str],
+) -> None:
+    """A hot room that is off must not start the AC of a room in its band."""
+    entry, kitchen, bedroom = await _setup_three_room_home(
+        hass, living_area, register_entity_in_area
+    )
+    cid = entry.entry_id
+    # Exact thresholds: only the living room has a humidity sensor.
+    await _call(
+        hass,
+        SERVICE_TURN_OFF,
+        entity_id_for("switch", f"{cid}_comfort_index_targeting"),
+        "switch",
+    )
+    await set_desired_preset(hass, entity_id_for("climate", cid))
+    kitchen_id = entity_id_for("climate", f"{cid}_area_climate_{kitchen}")
+    bedroom_id = entity_id_for("climate", f"{cid}_area_climate_{bedroom}")
+    hass.states.async_set(KITCHEN_TEMP_SENSOR, "30.0", _TEMP)
+    hass.states.async_set(BEDROOM_TEMP_SENSOR, "24.0", _TEMP)
+    hass.states.async_set(AREA_TEMP_SENSOR, "24.0", _TEMP)
+    await refresh(hass, entry)
+    bedroom_state = hass.states.get(bedroom_id)
+    assert bedroom_state.attributes[ATTR_HVAC_ACTION] == HVACAction.COOLING
+
+    await _call(hass, SERVICE_TURN_OFF, kitchen_id)
+    assert entry.runtime_data.data.home_avg_temperature == 24.0
+    bedroom_state = hass.states.get(bedroom_id)
+    assert bedroom_state.attributes[ATTR_HVAC_ACTION] == HVACAction.IDLE
+
+
+async def test_room_without_a_reading_rejects_a_target(
+    hass: HomeAssistant,
+    living_area: str,
+    register_entity_in_area: Callable[[str, str | None], str],
+    entity_id_for: Callable[[str, str], str],
+) -> None:
+    """The offset does not touch the home average, so the card must not show it."""
+    entry, kitchen, _ = await _setup_three_room_home(
+        hass, living_area, register_entity_in_area, kitchen_sensor=None
+    )
+    cid = entry.entry_id
+    await set_desired_preset(hass, entity_id_for("climate", cid))
+    kitchen_id = entity_id_for("climate", f"{cid}_area_climate_{kitchen}")
+    with pytest.raises(ServiceValidationError) as err:
+        await _call(hass, SERVICE_SET_TEMPERATURE, kitchen_id, temperature=23.0)
+    assert err.value.translation_key == "room_has_no_reading"
+
+    await _call(
+        hass,
+        "set_value",
+        entity_id_for("number", f"{cid}_area_offset_{kitchen}"),
+        "number",
+        value=2.0,
+    )
+    attributes = hass.states.get(kitchen_id).attributes
+    assert attributes["band_offset"] == 2.0
+    assert attributes[ATTR_TEMPERATURE] == _HOME_HEAT
+
+
+async def test_target_fails_loudly_when_the_offset_number_is_disabled(
+    hass: HomeAssistant,
+    living_area: str,
+    register_entity_in_area: Callable[[str, str | None], str],
+    entity_id_for: Callable[[str, str], str],
+) -> None:
+    """The number stores the target, so without it the value would be lost."""
+    entry, kitchen = await _setup_two_room_home(
+        hass, living_area, register_entity_in_area
+    )
+    cid = entry.entry_id
+    er.async_get(hass).async_update_entity(
+        entity_id_for("number", f"{cid}_area_offset_{kitchen}"),
+        disabled_by=er.RegistryEntryDisabler.USER,
+    )
+    assert await hass.config_entries.async_reload(cid)
+    await hass.async_block_till_done()
+    await set_desired_preset(hass, entity_id_for("climate", cid))
+    kitchen_id = entity_id_for("climate", f"{cid}_area_climate_{kitchen}")
+    await _call(hass, SERVICE_SET_PRESET_MODE, kitchen_id, preset_mode=PRESET_BOOST)
+
+    with pytest.raises(ServiceValidationError) as err:
+        await _call(hass, SERVICE_SET_TEMPERATURE, kitchen_id, temperature=22.0)
+    assert err.value.translation_key == "band_offset_not_loaded"
+    # A rejected target must not end the boost.
+    assert hass.states.get(kitchen_id).attributes[ATTR_PRESET_MODE] == PRESET_BOOST
+
+
+@pytest.mark.parametrize(
+    ("attribute", "service", "first", "second"),
+    [
+        (ATTR_FAN_MODE, SERVICE_SET_FAN_MODE, "low", "high"),
+        (ATTR_SWING_MODE, SERVICE_SET_SWING_MODE, "off", "vertical"),
+    ],
+)
+async def test_room_and_master_show_the_mode_of_the_ac(
+    hass: HomeAssistant,
+    living_area: str,
+    register_entity_in_area: Callable[[str, str | None], str],
+    entity_id_for: Callable[[str, str], str],
+    attribute: str,
+    service: str,
+    first: str,
+    second: str,
+) -> None:
+    """Two entities control one AC, so neither may keep its own last value."""
+    entry, _ = await _setup_two_room_home(hass, living_area, register_entity_in_area)
+    cid = entry.entry_id
+    ac = {**AC_ATTRS, f"{attribute}s": [first, second]}
+    hass.states.async_set(AC_ENTITY, "off", {**ac, attribute: first})
+    await refresh(hass, entry)
+    async_mock_service(hass, CLIMATE_DOMAIN, service)
+    component: EntityComponent = hass.data[CLIMATE_DOMAIN]
+    room = component.get_entity(
+        entity_id_for("climate", f"{cid}_area_climate_{living_area}")
+    )
+    master = component.get_entity(entity_id_for("climate", cid))
+    await getattr(room, f"async_{service}")(first)
+    await getattr(master, f"async_{service}")(second)
+
+    hass.states.async_set(AC_ENTITY, "off", {**ac, attribute: second})
+    await refresh(hass, entry)
+    for entity in (room, master):
+        assert hass.states.get(entity.entity_id).attributes[attribute] == second
+
+
+async def test_mute_and_boost_survive_a_reload_while_unavailable(
+    hass: HomeAssistant,
+    living_area: str,
+    register_entity_in_area: Callable[[str, str | None], str],
+    entity_id_for: Callable[[str, str], str],
+) -> None:
+    """Home Assistant drops the attributes of an unavailable entity."""
+    entry, kitchen = await _setup_two_room_home(
+        hass, living_area, register_entity_in_area
+    )
+    cid = entry.entry_id
+    await set_desired_preset(hass, entity_id_for("climate", cid))
+    kitchen_id = entity_id_for("climate", f"{cid}_area_climate_{kitchen}")
+    living_id = entity_id_for("climate", f"{cid}_area_climate_{living_area}")
+    await _call(hass, SERVICE_TURN_OFF, kitchen_id)
+    await _call(hass, SERVICE_SET_PRESET_MODE, living_id, preset_mode=PRESET_BOOST)
+    for entity_id in (
+        TRV_ENTITY,
+        KITCHEN_TRV,
+        AC_ENTITY,
+        AREA_TEMP_SENSOR,
+        KITCHEN_TEMP_SENSOR,
+    ):
+        hass.states.async_set(entity_id, STATE_UNAVAILABLE)
+    await refresh(hass, entry)
+    assert hass.states.get(kitchen_id).state == STATE_UNAVAILABLE
+
+    assert await hass.config_entries.async_reload(cid)
+    await hass.async_block_till_done()
+    coordinator: SmartClimateCoordinator = entry.runtime_data
+    assert not coordinator.is_area_enabled(kitchen)
+    assert coordinator.area_boost_direction(living_area) == "heat"
+
+
+@pytest.mark.parametrize(
+    ("trvs", "acs", "mode", "low", "high"),
+    [
+        ([TRV_ENTITY], [], HVACMode.HEAT, 22.0, MAX_TEMP),
+        ([], [AC_ENTITY], HVACMode.COOL, MIN_TEMP, 22.0),
+    ],
+)
+async def test_master_single_target_moves_the_edge_of_its_hardware(
+    hass: HomeAssistant,
+    living_area: str,
+    register_entity_in_area: Callable[[str, str | None], str],
+    entity_id_for: Callable[[str, str], str],
+    trvs: list[str],
+    acs: list[str],
+    mode: HVACMode,
+    low: float,
+    high: float,
+) -> None:
+    """A heat-only or cool-only home has one target, and the room follows it."""
+    for entity_id in (*trvs, *acs):
+        register_entity_in_area(entity_id, living_area)
+        hass.states.async_set(entity_id, "off", TRV_ATTRS if trvs else AC_ATTRS)
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        title=DEFAULT_TITLE,
+        data={CONF_TRVS: trvs, CONF_ACS: acs},
+        entry_id="sc_single",
+    )
+    entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+    master_id = entity_id_for("climate", "sc_single")
+    await set_desired_preset(hass, master_id, mode)
+    await _call(hass, SERVICE_SET_TEMPERATURE, master_id, temperature=22.0)
+
+    master = hass.states.get(master_id).attributes
+    assert master[ATTR_PRESET_MODE] == "manual"
+    assert (master["base_target_temp_low"], master["base_target_temp_high"]) == (
+        low,
+        high,
+    )
+    room_id = entity_id_for("climate", f"sc_single_area_climate_{living_area}")
+    assert hass.states.get(room_id).attributes[ATTR_TEMPERATURE] == 22.0
+
+
+async def test_one_call_turns_on_the_home_and_its_rooms(
+    hass: HomeAssistant,
+    living_area: str,
+    register_entity_in_area: Callable[[str, str | None], str],
+    entity_id_for: Callable[[str, str], str],
+) -> None:
+    """Home Assistant runs one call on all entities in parallel, in any order."""
+    entry, _ = await _setup_two_room_home(hass, living_area, register_entity_in_area)
+    cid = entry.entry_id
+    # A room first: that is the order that raised ``master_is_off``.
+    climates = [
+        entity_id_for("climate", f"{cid}_area_climate_{living_area}"),
+        entity_id_for("climate", cid),
+    ]
+    await _call(hass, SERVICE_TURN_OFF, climates)
+    component: EntityComponent = hass.data[CLIMATE_DOMAIN]
+    await asyncio.gather(*(component.get_entity(e).async_turn_on() for e in climates))
+    assert {hass.states.get(e).state for e in climates} == {HVACMode.HEAT_COOL}
+
+
+async def test_room_target_during_a_home_boost_leaves_the_boost(
+    hass: HomeAssistant,
+    living_area: str,
+    register_entity_in_area: Callable[[str, str | None], str],
+    entity_id_for: Callable[[str, str], str],
+) -> None:
+    """The room shows, uses and keeps the target that the user set."""
+    entry, kitchen = await _setup_two_room_home(
+        hass, living_area, register_entity_in_area
+    )
+    cid = entry.entry_id
+    for sensor in (AREA_TEMP_SENSOR, KITCHEN_TEMP_SENSOR):
+        hass.states.async_set(sensor, "18.0", _TEMP)
+    master_id = entity_id_for("climate", cid)
+    kitchen_id = entity_id_for("climate", f"{cid}_area_climate_{kitchen}")
+    living_id = entity_id_for("climate", f"{cid}_area_climate_{living_area}")
+
+    def kitchen_target() -> float:
+        return hass.states.get(kitchen_id).attributes[ATTR_TEMPERATURE]
+
+    await set_desired_preset(hass, master_id)
+    await _call(hass, SERVICE_SET_PRESET_MODE, master_id, preset_mode=PRESET_BOOST)
+    boosted = _HOME_HEAT + BOOST_OFFSET_DEFAULT
+    assert kitchen_target() == boosted
+
+    setpoints = async_mock_service(hass, CLIMATE_DOMAIN, SERVICE_SET_TEMPERATURE)
+    hass.states.async_set(KITCHEN_TRV, "heat", {**TRV_ATTRS, "temperature": 10.0})
+    target = _HOME_HEAT + 0.5
+    # The mock replaced the service, so call the entity.
+    component: EntityComponent = hass.data[CLIMATE_DOMAIN]
+    await component.get_entity(kitchen_id).async_set_temperature(temperature=target)
+    await hass.async_block_till_done()
+    assert kitchen_target() == target
+    assert setpoints[-1].data[ATTR_ENTITY_ID] == KITCHEN_TRV
+    assert setpoints[-1].data[ATTR_TEMPERATURE] == target + 0.5
+    living = hass.states.get(living_id).attributes
+    assert living[ATTR_TARGET_TEMP_LOW] == boosted
+
+    assert await hass.config_entries.async_reload(cid)
+    await hass.async_block_till_done()
+    assert hass.states.get(master_id).attributes[ATTR_PRESET_MODE] == PRESET_BOOST
+    assert kitchen_target() == target
+
+    await _call(hass, SERVICE_SET_PRESET_MODE, master_id, preset_mode="home")
+    assert kitchen_target() == target
+    await _call(hass, SERVICE_SET_PRESET_MODE, master_id, preset_mode=PRESET_BOOST)
+    assert kitchen_target() == target + BOOST_OFFSET_DEFAULT
+
+
+async def test_room_target_applies_the_mode_sent_with_it(
+    hass: HomeAssistant,
+    living_area: str,
+    register_entity_in_area: Callable[[str, str | None], str],
+    entity_id_for: Callable[[str, str], str],
+) -> None:
+    """Home Assistant passes the mode to the entity and does nothing else with it."""
+    entry, kitchen = await _setup_two_room_home(
+        hass, living_area, register_entity_in_area
+    )
+    cid = entry.entry_id
+    kitchen_id = entity_id_for("climate", f"{cid}_area_climate_{kitchen}")
+    await set_desired_preset(hass, entity_id_for("climate", cid))
+    target = _HOME_HEAT + 1.0
+    for mode in (HVACMode.OFF, HVACMode.HEAT):
+        await _call(
+            hass,
+            SERVICE_SET_TEMPERATURE,
+            kitchen_id,
+            temperature=target,
+            hvac_mode=mode,
+        )
+        state = hass.states.get(kitchen_id)
+        assert (state.state, state.attributes[ATTR_TEMPERATURE]) == (mode, target)
+
+    with pytest.raises(ServiceValidationError) as exc_info:
+        await _call(
+            hass,
+            SERVICE_SET_TEMPERATURE,
+            kitchen_id,
+            temperature=_HOME_HEAT,
+            hvac_mode=HVACMode.COOL,
+        )
+    assert exc_info.value.translation_key == "not_valid_hvac_mode"
+    assert hass.states.get(kitchen_id).attributes[ATTR_TEMPERATURE] == target
+
+
+async def test_muted_room_does_not_hide_the_reason_of_the_home(
+    hass: HomeAssistant,
+    living_area: str,
+    register_entity_in_area: Callable[[str, str | None], str],
+    entity_id_for: Callable[[str, str], str],
+) -> None:
+    """``room_off`` is the reason of the home only if all rooms are off."""
+    entry, kitchen = await _setup_two_room_home(
+        hass, living_area, register_entity_in_area
+    )
+    cid = entry.entry_id
+    await set_desired_preset(hass, entity_id_for("climate", cid))
+    kitchen_id = entity_id_for("climate", f"{cid}_area_climate_{kitchen}")
+    living_id = entity_id_for("climate", f"{cid}_area_climate_{living_area}")
+
+    def reason() -> str:
+        return hass.states.get(
+            entity_id_for("sensor", f"{cid}_hvac_action_reason")
+        ).state
+
+    await _call(hass, SERVICE_TURN_OFF, kitchen_id)
+    assert reason() == "idle"
+    hass.states.async_set(AC_ENTITY, STATE_UNAVAILABLE)
+    await refresh(hass, entry)
+    assert reason() == "unavailable"
+
+    await _call(hass, SERVICE_TURN_OFF, living_id)
+    assert hass.states.get(living_id).attributes["action_reason"] == "room_off"
+    hass.states.async_set(AC_ENTITY, "off", AC_ATTRS)
+    await refresh(hass, entry)
+    assert reason() == "room_off"
+
+
+async def test_muting_a_room_is_not_a_temperature_slope(
+    hass: HomeAssistant,
+    living_area: str,
+    register_entity_in_area: Callable[[str, str | None], str],
+    entity_id_for: Callable[[str, str], str],
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """The home average moves when a room leaves it, but no room got colder."""
+    entry, kitchen = await _setup_two_room_home(
+        hass, living_area, register_entity_in_area
+    )
+    cid = entry.entry_id
+    await set_desired_preset(hass, entity_id_for("climate", cid))
+    hass.states.async_set(KITCHEN_TEMP_SENSOR, "24.0", _TEMP)
+    kitchen_id = entity_id_for("climate", f"{cid}_area_climate_{kitchen}")
+    # Drop the samples from before the sensor change.
+    await _call(hass, SERVICE_TURN_OFF, kitchen_id)
+    await _call(hass, SERVICE_TURN_ON, kitchen_id)
+    for _ in range(3):
+        freezer.tick(timedelta(minutes=1))
+        await refresh(hass, entry)
+    coordinator: SmartClimateCoordinator = entry.runtime_data
+    assert coordinator.temperature_slope == 0.0
+
+    await _call(hass, SERVICE_TURN_OFF, kitchen_id)
+    freezer.tick(timedelta(minutes=1))
+    await refresh(hass, entry)
+    assert coordinator.temperature_slope == 0.0

@@ -10,7 +10,7 @@ from homeassistant.const import (
     STATE_UNKNOWN,
     UnitOfTemperature,
 )
-from homeassistant.core import HomeAssistant, callback
+from homeassistant.core import HomeAssistant, State, callback
 from homeassistant.util.unit_conversion import TemperatureConverter
 
 
@@ -69,6 +69,18 @@ def to_celsius(value: float, unit: str | None) -> float:
     return round(
         TemperatureConverter.convert(value, unit, UnitOfTemperature.CELSIUS), 2
     )
+
+
+def band_edge(state: State, attribute: str, unit: str) -> float | None:
+    """Read a band edge of the master climate state in Celsius.
+
+    Only the standard attribute is converted by Home Assistant; our own
+    ``base_`` one always carries Celsius.
+    """
+    if (base := as_float(state.attributes.get(f"base_{attribute}"))) is not None:
+        return base
+    value = as_float(state.attributes.get(attribute))
+    return None if value is None else to_celsius(value, unit)
 
 
 def from_celsius(value: float, unit: str) -> float:

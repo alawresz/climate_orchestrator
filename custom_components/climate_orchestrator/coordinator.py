@@ -19,11 +19,7 @@ import math
 import time
 from typing import TYPE_CHECKING, Any
 
-from homeassistant.components.climate import (
-    ATTR_TARGET_TEMP_HIGH,
-    ATTR_TARGET_TEMP_LOW,
-    HVACMode,
-)
+from homeassistant.components.climate import HVACMode
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import STATE_ON, STATE_UNAVAILABLE, STATE_UNKNOWN
 from homeassistant.core import (
@@ -32,14 +28,10 @@ from homeassistant.core import (
     Event,
     EventStateChangedData,
     HomeAssistant,
-    State,
     callback,
 )
 from homeassistant.helpers import (
     area_registry as ar,
-)
-from homeassistant.helpers import (
-    entity_registry as er,
 )
 from homeassistant.helpers.event import (
     async_track_state_change_event,
@@ -77,7 +69,6 @@ from .const import (
     MPC_POOR_FIT_SECONDS,
     OFFSET_MIN_CHANGE,
     OFFSET_MIN_INTERVAL_SECONDS,
-    PRESET_BOOST,
     RUNTIME_WINDOW_SECONDS,
     STARTUP_GRACE_SECONDS,
     UPDATE_INTERVAL_SECONDS,
@@ -119,6 +110,7 @@ from .models import (
     AcSetpoint,
     Band,
     DeviceReading,
+    MasterState,
     OffsetWrite,
     RuntimeSample,
     SmartClimateData,
@@ -143,7 +135,7 @@ from .settings import (
     resolve_settings,
 )
 from .supervision import DeviceSupervisor
-from .util import as_float, finite_floats, float_state, sensor_celsius, to_celsius
+from .util import finite_floats, float_state, sensor_celsius
 from .windows import WindowMonitor
 
 if TYPE_CHECKING:
@@ -228,6 +220,9 @@ class AreaControlState:
     enabled: bool = True
     boost_direction: str | None = None
 
+    left_home_boost: bool = False
+    """Whether the user set a target here during the running home boost."""
+
 
 @dataclass(frozen=True, slots=True)
 class CycleContext:
@@ -240,7 +235,6 @@ class CycleContext:
 
     settings: RuntimeSettings
     band: Band
-    base_band: Band
     outdoor: float | None
     dt_min: float
     data: SmartClimateData
@@ -318,10 +312,13 @@ class SmartClimateCoordinator(DataUpdateCoordinator[SmartClimateData]):
 
         # All mutable per-device state, one DeviceRuntime per managed entity.
         self._devices: dict[str, DeviceRuntime] = {}
-        # Per-area mute/boost state and live offset writers (room climate <->
-        # area offset number sync without double refreshes).
+        # Per-area mute/boost state and live entity hooks (room climate <->
+        # area offset number sync without double refreshes; live master band).
         self._areas: dict[str, AreaControlState] = {}
-        self._area_offset_writers: dict[str, Callable[[float], None]] = {}
+        self._area_offset_writers: dict[
+            str, Callable[[float, Context | None], None]
+        ] = {}
+        self._master_reader: Callable[[], MasterState] | None = None
         # The last cycle's decisions, replaced wholesale every control run (so
         # a removed device's decision doesn't linger in reasons/diagnostics).
         self.last_decisions: dict[str, DeviceDecision] = {}
@@ -361,15 +358,35 @@ class SmartClimateCoordinator(DataUpdateCoordinator[SmartClimateData]):
         # updates so Home Assistant's Activity log records the cause.
         self._pending_context: Context | None = None
         self._cycle_context: Context | None = None
+        # Until the entities restore their state, and while they unload, each
+        # setting reads as its default. Control would then act on those.
+        self.control_paused = False
+        # TRV -> valve number: waiting for the current maintenance run, or in it.
+        self._maintenance_queue: dict[str, str] = {}
+        self._maintenance_batch: dict[str, str] = {}
 
     @property
     def cycle_context(self) -> Context | None:
         """Trigger context for the active refresh cycle, if any."""
         return self._cycle_context
 
+    @callback
+    def _queue_context(self, context: Context | None) -> None:
+        """Set the cause of the next cycle.
+
+        A sensor event has no user and no parent. It must not replace a user or
+        an automation that waits for the current cycle to end.
+        """
+
+        def has_origin(cause: Context | None) -> bool:
+            return cause is not None and bool(cause.user_id or cause.parent_id)
+
+        if has_origin(context) or not has_origin(self._pending_context):
+            self._pending_context = context
+
     async def async_refresh_with_context(self, context: Context | None) -> None:
         """Run an immediate refresh attributed to ``context``."""
-        self._pending_context = context
+        self._queue_context(context)
         await self.async_refresh()
 
     @callback
@@ -377,7 +394,7 @@ class SmartClimateCoordinator(DataUpdateCoordinator[SmartClimateData]):
         self, context: Context | None, label: str
     ) -> None:
         """Queue a debounced refresh attributed to ``context``."""
-        self._pending_context = context
+        self._queue_context(context)
         self._background(self.async_request_refresh(), label)
 
     @callback
@@ -629,7 +646,11 @@ class SmartClimateCoordinator(DataUpdateCoordinator[SmartClimateData]):
     @callback
     def set_area_enabled(self, area_id: str, *, enabled: bool) -> None:
         """Record whether ``area_id`` is muted or following the master."""
-        self._area_state(area_id).enabled = enabled
+        state = self._area_state(area_id)
+        if state.enabled != enabled:
+            # The home average gets or loses a room, and that step is not a slope.
+            self._temp_samples.clear()
+        state.enabled = enabled
 
     @callback
     def area_boost_direction(self, area_id: str) -> str | None:
@@ -643,8 +664,39 @@ class SmartClimateCoordinator(DataUpdateCoordinator[SmartClimateData]):
         self._area_state(area_id).boost_direction = direction
 
     @callback
+    def has_left_home_boost(self, area_id: str) -> bool:
+        """Whether ``area_id`` keeps its own target during the home boost."""
+        state = self._areas.get(area_id)
+        return state is not None and state.left_home_boost
+
+    @callback
+    def set_left_home_boost(self, area_id: str, *, left: bool) -> None:
+        """Take ``area_id`` out of the running home boost, or put it back."""
+        self._area_state(area_id).left_home_boost = left
+
+    @callback
+    def rejoin_home_boost(self) -> None:
+        """Make a new home boost apply to all rooms."""
+        for state in self._areas.values():
+            state.left_home_boost = False
+
+    @callback
+    def register_master_reader(
+        self, reader: Callable[[], MasterState]
+    ) -> CALLBACK_TYPE:
+        """Register the live state reader of the whole-home climate entity."""
+        self._master_reader = reader
+
+        @callback
+        def _unregister() -> None:
+            if self._master_reader is reader:
+                self._master_reader = None
+
+        return _unregister
+
+    @callback
     def register_area_offset_writer(
-        self, area_id: str, writer: Callable[[float], None]
+        self, area_id: str, writer: Callable[[float, Context | None], None]
     ) -> CALLBACK_TYPE:
         """Register the live writer of ``area_id``'s band-offset number."""
         self._area_offset_writers[area_id] = writer
@@ -657,54 +709,105 @@ class SmartClimateCoordinator(DataUpdateCoordinator[SmartClimateData]):
         return _unregister
 
     @callback
-    def set_area_offset(self, area_id: str, value: float) -> float:
-        """Update ``area_id``'s persisted band offset without triggering a refresh."""
-        clamped = clamp(value, -AREA_BAND_OFFSET_LIMIT, AREA_BAND_OFFSET_LIMIT)
-        if (writer := self._area_offset_writers.get(area_id)) is not None:
-            writer(clamped)
-        return clamped
+    def set_area_offset(
+        self, area_id: str, value: float, *, context: Context | None = None
+    ) -> bool:
+        """Update ``area_id``'s persisted band offset without triggering a refresh.
+
+        Returns ``False`` when the number that stores it is not loaded, for
+        example because the user disabled it.
+        """
+        if (writer := self._area_offset_writers.get(area_id)) is None:
+            return False
+        writer(clamp(value, -AREA_BAND_OFFSET_LIMIT, AREA_BAND_OFFSET_LIMIT), context)
+        return True
+
+    @callback
+    def _master(self) -> MasterState:
+        """Live desired mode, preset, and bands of the whole-home master."""
+        if self._master_reader is not None:
+            return self._master_reader()
+        low, high = DEFAULT_PRESETS[DEFAULT_PRESET]
+        band = Band(heat_edge=low, cool_edge=high)
+        return MasterState(
+            hvac_mode=HVACMode.OFF,
+            base_band=band,
+            unboosted_band=band,
+            preset=DEFAULT_PRESET,
+        )
 
     @callback
     def master_hvac_mode(self) -> str:
         """Return the current HVAC mode of the whole-home master climate entity."""
-        return self._desired()[0]
+        return self._master().hvac_mode
 
     @callback
     def master_base_band(self) -> Band:
         """Return the master's user-set base band (before adaptation)."""
-        return self._desired()[1]
+        return self._master().base_band
 
     @callback
-    def master_preset(self) -> str:
-        """Return the current preset mode of the whole-home master climate entity."""
-        entity_id = er.async_get(self.hass).async_get_entity_id(
-            "climate", DOMAIN, self.entry.entry_id
-        )
-        state = self.hass.states.get(entity_id) if entity_id else None
-        if state is None:
-            return DEFAULT_PRESET
-        preset = state.attributes.get("preset_mode")
-        return preset if isinstance(preset, str) else DEFAULT_PRESET
+    def _unboosted_base_band(self) -> Band:
+        return self._master().unboosted_band
 
     @callback
-    def master_display_band(self) -> Band:
-        """Master band as displayed (adaptive cooling shift folded in when active)."""
-        _, base = self._desired()
+    def relaxed(self, band: Band) -> Band:
+        """Shift the cool edge for hot weather, if that setting is on."""
         settings = self.current_settings()
-        if (
-            self.master_preset() == PRESET_BOOST
-            or not settings.adaptive_cooling_comfort
-        ):
-            return base
+        if not settings.adaptive_cooling_comfort:
+            return band
         heat, cool = adaptive_band(
-            base.heat_edge,
-            base.cool_edge,
+            band.heat_edge,
+            band.cool_edge,
             self.running_mean_outdoor,
             settings.adaptive_cooling_comfort_max_shift,
             bias=settings.adaptive_cooling_comfort_onset_bias,
             response=settings.adaptive_cooling_comfort_response,
         )
         return Band(heat_edge=heat, cool_edge=cool)
+
+    @callback
+    def area_reference_band(self) -> Band:
+        """Band that a room offset is relative to: the home without its boost."""
+        return self.relaxed(self._unboosted_base_band())
+
+    @callback
+    def area_band(self, area_id: str) -> Band:
+        """Band of a room before its offset, for its card and its devices.
+
+        A room boost starts from the band without a home boost, so that the two
+        do not add up.
+        """
+        direction = self.area_boost_direction(area_id)
+        if direction is None:
+            if self.has_left_home_boost(area_id):
+                return self.area_reference_band()
+            return self.master_display_band()
+        source = self._unboosted_base_band()
+        if direction != "cool":  # The shift would weaken a cool boost.
+            source = self.relaxed(source)
+        heat, cool = push_band_edge(
+            source.heat_edge,
+            source.cool_edge,
+            direction=direction,
+            offset=clamped_number_value(self.hass, self.entry.entry_id, "boost_offset"),
+            min_temp=MIN_TEMP,
+            max_temp=MAX_TEMP,
+        )
+        return Band(heat_edge=heat, cool_edge=cool)
+
+    @callback
+    def master_preset(self) -> str:
+        """Return the current preset mode of the whole-home master climate entity."""
+        return self._master().preset
+
+    @callback
+    def master_display_band(self) -> Band:
+        """Master band as displayed (adaptive cooling shift folded in when active)."""
+        master = self._master()
+        if master.boost_direction == "cool":
+            return master.base_band
+        return self.relaxed(master.base_band)
 
     @property
     def outdoor_sensor(self) -> str | None:
@@ -782,6 +885,7 @@ class SmartClimateCoordinator(DataUpdateCoordinator[SmartClimateData]):
             home_humidity_sensor=self.home_humidity_sensor,
             max_age_seconds=max_age_min * 60.0,
             last_decimal=self._last_decimal,
+            muted_areas={a for a, state in self._areas.items() if not state.enabled},
         )
         data = replace(data, status=self._compute_status(data))
         self._update_temp_slope(data.home_avg_temperature)
@@ -817,48 +921,6 @@ class SmartClimateCoordinator(DataUpdateCoordinator[SmartClimateData]):
         return data
 
     # --- Control / actuation -------------------------------------------------
-
-    @callback
-    def _desired(self) -> tuple[str, Band]:
-        """Read the desired (hvac_mode, band) from the climate entity.
-
-        The band's edges are the two setpoints; fall back to the active preset's
-        edges (then the default preset) when the climate entity isn't ready.
-        """
-        entity_id = er.async_get(self.hass).async_get_entity_id(
-            "climate", DOMAIN, self.entry.entry_id
-        )
-        state = self.hass.states.get(entity_id) if entity_id else None
-        if state is None or state.state in (STATE_UNAVAILABLE, STATE_UNKNOWN):
-            default_low, default_high = DEFAULT_PRESETS[DEFAULT_PRESET]
-            return HVACMode.OFF, Band(heat_edge=default_low, cool_edge=default_high)
-
-        # Prefer the user-set *base* band (the climate entity may display the
-        # adaptive-comfort-shifted cool edge in ``target_temp_high``; reading
-        # that back would re-apply the shift each cycle).
-        low_f, high_f = (
-            self._band_edge(state, edge)
-            for edge in (ATTR_TARGET_TEMP_LOW, ATTR_TARGET_TEMP_HIGH)
-        )
-        if low_f is None or high_f is None:
-            # Missing *or* garbage attributes (restored state is arbitrary
-            # JSON) fall back to the active preset's default band.
-            preset = state.attributes.get("preset_mode", DEFAULT_PRESET)
-            low_f, high_f = DEFAULT_PRESETS.get(preset, DEFAULT_PRESETS[DEFAULT_PRESET])
-        return state.state, Band(heat_edge=low_f, cool_edge=high_f)
-
-    def _band_edge(self, state: State, attribute: str) -> float | None:
-        """Read a band edge in Celsius.
-
-        Only the standard attribute is converted by Home Assistant; our own
-        ``base_`` one always carries Celsius.
-        """
-        if (base := as_float(state.attributes.get(f"base_{attribute}"))) is not None:
-            return base
-        value = as_float(state.attributes.get(attribute))
-        if value is None:
-            return None
-        return to_celsius(value, self.hass.config.units.temperature_unit)
 
     @callback
     def _outdoor_temp(self) -> float | None:
@@ -1348,6 +1410,8 @@ class SmartClimateCoordinator(DataUpdateCoordinator[SmartClimateData]):
         if not decisions:
             return "idle"
         reasons = {d.reason for d in decisions}
+        if reasons == {"room_off"}:
+            return "room_off"
         if any(d.demand is Demand.HEAT for d in decisions):
             return "frost_protection" if "frost_protection" in reasons else "heating"
         if any(d.demand is Demand.COOL for d in decisions):
@@ -1359,7 +1423,6 @@ class SmartClimateCoordinator(DataUpdateCoordinator[SmartClimateData]):
             "window_open",
             "outdoor_gating",
             "manual_override",
-            "room_off",
             "unavailable",
             "no_data",
         ):
@@ -1370,16 +1433,20 @@ class SmartClimateCoordinator(DataUpdateCoordinator[SmartClimateData]):
     @callback
     def hvac_action_reason(self) -> str:
         """Return a single headline reason for the current heat/cool/idle state."""
-        hvac_mode, _ = self._desired()
-        return self._headline_reason(hvac_mode, list(self.last_decisions.values()))
+        return self._headline_reason(
+            self.master_hvac_mode(), list(self.last_decisions.values())
+        )
 
     @callback
     def area_action_reason(self, area_id: str) -> str:
         """Return the headline reason scoped to devices in ``area_id``."""
-        hvac_mode, _ = self._desired()
         area_devices = set(self.area_device_ids(area_id))
         decisions = [d for eid, d in self.last_decisions.items() if eid in area_devices]
-        return self._headline_reason(hvac_mode, decisions)
+        reason = self._headline_reason(self.master_hvac_mode(), decisions)
+        # An offline device is not why a muted room is idle.
+        if reason == "unavailable" and any(d.reason == "room_off" for d in decisions):
+            return "room_off"
+        return reason
 
     @callback
     def device_reasons(self) -> dict[str, str]:
@@ -1570,29 +1637,13 @@ class SmartClimateCoordinator(DataUpdateCoordinator[SmartClimateData]):
         area_id = reading.area_id
         offset = area_band_offset(self.hass, self.entry.entry_id, area_id)
         room_off = area_id is not None and not self.is_area_enabled(area_id)
-        effective_global = global_input
-        if (
-            area_id is not None
-            and (boost_dir := self.area_boost_direction(area_id)) is not None
-        ):
-            # Room-local boost pushes only this room's demanded edge without
-            # mutating its persisted offset or letting adaptive cooling comfort
-            # water down an explicit cool boost.
-            boost_offset = clamped_number_value(
-                self.hass, self.entry.entry_id, "boost_offset"
-            )
-            source_band = ctx.base_band if boost_dir == "cool" else ctx.band
-            b_heat, b_cool = push_band_edge(
-                source_band.heat_edge,
-                source_band.cool_edge,
-                direction=boost_dir,
-                offset=boost_offset,
-                min_temp=MIN_TEMP,
-                max_temp=MAX_TEMP,
-            )
-            boosted_band = Band(heat_edge=b_heat, cool_edge=b_cool)
-            effective_global = replace(global_input, band=boosted_band)
-            ctx = replace(ctx, band=boosted_band)
+        if area_id is not None:
+            ctx = replace(ctx, band=self.area_band(area_id))
+            global_input = replace(global_input, band=ctx.band)
+            if self.area_boost_direction(area_id) is not None:
+                # One room cannot move the home average to its boosted target,
+                # so with the home trigger on, the boost would not stop there.
+                global_input = replace(global_input, home_trigger=False)
         decision = decide(
             DeviceInput(
                 key=entity_id,
@@ -1606,7 +1657,7 @@ class SmartClimateCoordinator(DataUpdateCoordinator[SmartClimateData]):
                 offset=offset,
                 room_off=room_off,
             ),
-            effective_global,
+            global_input,
         )
         runtime.demand = decision.demand
         if not reading.available:
@@ -1707,6 +1758,8 @@ class SmartClimateCoordinator(DataUpdateCoordinator[SmartClimateData]):
 
     async def _async_control(self, data: SmartClimateData) -> None:
         """Decide per device, apply commands, and run TRV calibration."""
+        if self.control_paused:
+            return
         settings = self._cycle_settings = resolve_settings(
             self.hass, self.entry.entry_id
         )
@@ -1715,9 +1768,11 @@ class SmartClimateCoordinator(DataUpdateCoordinator[SmartClimateData]):
             await self._restore_unused_numbers(context=self._cycle_context)
         await self._adaptation.refresh_forecast(settings, self.weather_entity)
         dt_min = self._cycle_minutes()
-        hvac_mode, base_band = self._desired()
+        master = self._master()
+        hvac_mode, base_band = master.hvac_mode, master.base_band
         outdoor = self._outdoor_temp()
-        band = self._adaptation.apply(base_band, outdoor, settings, dt_min)
+        self._adaptation.update(base_band, outdoor, settings, dt_min)
+        band = self.master_display_band()
         environment_issues(
             self.hass,
             settings,
@@ -1743,7 +1798,6 @@ class SmartClimateCoordinator(DataUpdateCoordinator[SmartClimateData]):
         ctx = CycleContext(
             settings=settings,
             band=band,
-            base_band=base_band,
             outdoor=outdoor,
             dt_min=dt_min,
             data=data,
@@ -1878,13 +1932,14 @@ class SmartClimateCoordinator(DataUpdateCoordinator[SmartClimateData]):
         context: Context | None = None,
     ) -> None:
         """Forget learned MPC state for some/all TRVs and re-run control."""
-        targets = trv_ids or self.trv_ids
+        # Not ``or``: an empty list is a room without a TRV, not the whole home.
+        targets = self.trv_ids if trv_ids is None else trv_ids
         for trv_id in targets:
             if (runtime := self._devices.get(trv_id)) is not None:
                 runtime.mpc = None
                 runtime.valve = None
         await self._stores.save_mpc_now()
-        self._pending_context = context
+        self._queue_context(context)
         await self.async_request_refresh()
 
     async def _write_number(
@@ -1917,32 +1972,59 @@ class SmartClimateCoordinator(DataUpdateCoordinator[SmartClimateData]):
         """Exercise each TRV's valve fully open then closed, then restore control.
 
         Prevents the valve seizing/scaling when it sits at a fixed opening for a
-        long time. Re-entrancy guarded so overlapping triggers can't stack.
+        long time. A call during a run adds its valves to that run, because a
+        service call on several rooms arrives as one call for each room.
         Returns whether any valve numbers were found — the service layer turns
         ``False`` into a translated ``ServiceValidationError``.
         """
-        valves = [
-            (trv_id, number)
-            for trv_id in (trv_ids or self.trv_ids)
+        valves = {
+            trv_id: number
+            for trv_id in (self.trv_ids if trv_ids is None else trv_ids)
             if (
                 number := find_related_number(
                     self.hass, trv_id, self._valve_hints_for(trv_id)
                 )
             )
-        ]
+        }
         if not valves:
             return False
+        self._maintenance_queue.update(
+            (trv_id, number)
+            for trv_id, number in valves.items()
+            if trv_id not in self._maintenance_batch
+        )
         if self._maintenance_running:
             return True
         self._maintenance_running = True
+        moved = False
+        try:
+            while self._maintenance_queue:
+                self._maintenance_batch = self._maintenance_queue
+                self._maintenance_queue = {}
+                moved |= await self._exercise_valves(
+                    self._maintenance_batch, dwell, context
+                )
+        finally:
+            self._maintenance_queue = {}
+            self._maintenance_batch = {}
+            self._maintenance_running = False
+            if moved:
+                self._queue_context(context)
+                await self.async_request_refresh()
+        return True
+
+    async def _exercise_valves(
+        self, valves: dict[str, str], dwell: float, context: Context | None
+    ) -> bool:
+        """Open and close one batch of valves; return whether any was readable."""
         taken: list[str] = []
         try:
-            for trv_id, number in valves:
+            for trv_id, number in valves.items():
                 if await self._numbers.async_take_over(trv_id, number):
                     taken.append(number)
             if not taken:
                 # Stay due: an unreadable valve is usually a TRV that is offline.
-                return True
+                return False
             for opening in (100.0, 0.0):
                 await asyncio.gather(
                     *(
@@ -1958,10 +2040,6 @@ class SmartClimateCoordinator(DataUpdateCoordinator[SmartClimateData]):
             if taken:
                 # In MPC mode this keeps the valves; the next cycle sets them.
                 await self._restore_unused_numbers(context=context)
-            self._maintenance_running = False
-            if taken:
-                self._pending_context = context
-                await self.async_request_refresh()
         return True
 
     @callback

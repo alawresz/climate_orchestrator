@@ -80,7 +80,9 @@ Each area with a managed device has a **band offset** number (`area_offset_<area
 engine subtracts the offset from the *local* reading only and limits the result to
 `[MIN_TEMP, MAX_TEMP]`. The home average does not change. The device setpoint and the MPC
 target move by the same offset. Without that, a TRV closes at the unshifted target while
-the engine still asks for heat.
+the engine still asks for heat. An area without a reading uses the home average, so the
+offset does nothing there. Its room entity shows the band without the offset and rejects a
+new target.
 
 With **Expose per-room climate entities** on (default, see
 [ADR-0011](../decisions/0011-per-area-climate-entities.md)), each area has a
@@ -88,7 +90,8 @@ With **Expose per-room climate entities** on (default, see
 changes the target, `control.numeric.compute_area_offset` calculates the new offset from
 the displayed edges of the master. These edges already include the adaptive cooling
 shift, so the shift does not become part of the offset. If one of two setpoints moves,
-both edges move by that amount.
+both edges move by that amount. A setpoint moved only if its *displayed* value changed,
+because the other one comes back rounded: 20.5 °C shows as 69 °F, and that is 20.56 °C.
 
 ## Comfort index (humidity use)
 
@@ -215,10 +218,22 @@ A timer (`async_call_later`, **Boost duration**) goes back to the previous prese
 time is in the `boost_until` attribute. After a restart, the entity starts the timer for
 the remaining time, or goes back immediately if the time is over. The engine, the guards,
 MPC and the AC control see only the moved band. The adaptive cooling shift is off during a
-boost.
+cool boost.
 
 The room entities use the same `control.numeric.push_band_edge` function and timer for one
 area (`follow_master` / `boost`). A room boost does not change the stored `band_offset`.
+Three rules apply. `coordinator.area_band` gives the band of a room to its card and to the
+engine, so that both use the same values:
+
+- The room boost starts from the band without a boost of the master, which the master
+  publishes as `unboosted_target_temp_low` and `unboosted_target_temp_high`. The two boosts
+  thus do not add up, and a heat boost in a room replaces a cool boost of the home.
+- The engine uses only the reading of the boosted room. One room cannot move the home
+  average to its boosted target, so otherwise the boost would not stop there.
+- A new target on a room while the master is in boost takes that room out of the boost
+  (`left_home_boost`), until the next boost of the master starts. The offset is always the
+  difference from the band without a boost. Otherwise the target would change when the boost
+  ends.
 
 ### What the climate entity displays vs. controls
 
@@ -232,7 +247,8 @@ The plain values are always in the attributes `dry_bulb_temperature`,
 
 !!! warning "Reading the base band back"
 
-    `_desired()` in the coordinator must read the **base** band from these attributes, not
-    from `target_temp_high`. Otherwise it would shift the already shifted edge again in
-    every cycle. `set_temperature` also stores the *base* band. If the user moves the cool
-    setpoint while a shift is active, it changes to `new base + current shift`.
+    The coordinator reads the live **base** band directly from the master entity, not from
+    the displayed `target_temp_high`. Otherwise it would shift the already shifted edge
+    again in every cycle, or lag behind a preset number edit. `set_temperature` also stores
+    the *base* band. If the user moves the cool setpoint while a shift is active, it changes
+    to `new base + current shift`.

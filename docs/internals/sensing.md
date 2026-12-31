@@ -44,6 +44,10 @@ humidity. Each cycle calculates it again. It is available as
 `sensor.climate_orchestrator_home_average_temperature` and `_home_average_humidity`. The
 helper functions are in `sensing/aggregate.py`.
 
+An area whose room thermostat is off does not count, because a hot unused room would start
+the AC in the others. If no other area has a reading, it counts again, because a device
+without an area sensor needs a home average.
+
 ### User override
 
 The user can select other sensors for the home average (`home_temperature_sensor` and

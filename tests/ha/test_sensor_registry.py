@@ -117,6 +117,35 @@ async def test_two_areas_average_together(
     assert data.home_avg_temperature == 22.0
 
 
+async def test_muted_area_counts_only_when_no_other_area_has_a_reading(
+    hass: HomeAssistant,
+    living_area: str,
+    register_entity_in_area: Callable[[str, str | None], str],
+) -> None:
+    """A room without its own sensor still needs some home average."""
+    bedroom_temp = "sensor.bedroom_temperature"
+    hass.states.async_set(bedroom_temp, "30.0", {"device_class": "temperature"})
+    area_reg = ar.async_get(hass)
+    bedroom = area_reg.async_get_or_create("Bedroom")
+    area_reg.async_update(bedroom.id, temperature_entity_id=bedroom_temp)
+    register_entity_in_area(TRV_ENTITY, living_area)
+    register_entity_in_area(AC_ENTITY, bedroom.id)
+    hass.states.async_set(AREA_TEMP_SENSOR, "21.0")
+    devices = [TRV_ENTITY, AC_ENTITY]
+
+    data = build_snapshot(hass, devices, muted_areas={bedroom.id})
+    assert data.home_avg_temperature == 21.0
+    assert data.readings[AC_ENTITY].area_temperature == 30.0
+    assert bedroom_temp in data.tracked_entities
+
+    everything = build_snapshot(hass, devices, muted_areas={bedroom.id, living_area})
+    assert everything.home_avg_temperature == 25.5
+
+    hass.states.async_set(AREA_TEMP_SENSOR, STATE_UNAVAILABLE)
+    data = build_snapshot(hass, devices, muted_areas={bedroom.id})
+    assert data.home_avg_temperature == 30.0
+
+
 async def test_window_open_detected_from_area_binary_sensor(
     hass: HomeAssistant,
     living_area: str,

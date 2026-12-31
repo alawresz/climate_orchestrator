@@ -2,9 +2,13 @@
 
 from __future__ import annotations
 
+from unittest.mock import patch
+
 from homeassistant import config_entries
 from homeassistant.core import HomeAssistant
-from homeassistant.data_entry_flow import FlowResultType
+from homeassistant.data_entry_flow import FlowResultType, InvalidData
+from homeassistant.helpers import entity_registry as er
+import pytest
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 from custom_components.climate_orchestrator.const import (
@@ -75,6 +79,44 @@ async def test_options_flow_edits_devices(
     await hass.async_block_till_done()
     assert init_integration.options[CONF_TRVS] == [TRV_ENTITY]
     assert init_integration.options[CONF_ACS] == []
+
+
+async def test_options_flow_rejects_our_own_thermostats(
+    hass: HomeAssistant, init_integration: MockConfigEntry
+) -> None:
+    """A control cycle that commands our own thermostat never ends."""
+    own = [
+        entity.entity_id
+        for entity in er.async_entries_for_config_entry(
+            er.async_get(hass), init_integration.entry_id
+        )
+        if entity.domain == "climate"
+    ]
+    assert len(own) == 2  # the master and one room
+    for key in (CONF_TRVS, CONF_ACS):
+        for entity_id in own:
+            result = await hass.config_entries.options.async_init(
+                init_integration.entry_id
+            )
+            with pytest.raises(InvalidData):
+                await hass.config_entries.options.async_configure(
+                    result["flow_id"], {key: [TRV_ENTITY, entity_id]}
+                )
+
+
+async def test_options_flow_drops_our_own_thermostat_from_old_options(
+    hass: HomeAssistant, init_integration: MockConfigEntry
+) -> None:
+    """Otherwise the form opens with a value that it rejects."""
+    registry = er.async_get(hass)
+    master = registry.async_get_entity_id("climate", DOMAIN, init_integration.entry_id)
+    with patch.object(hass.config_entries, "async_reload"):
+        hass.config_entries.async_update_entry(
+            init_integration, options={CONF_TRVS: [TRV_ENTITY, master], CONF_ACS: []}
+        )
+        await hass.async_block_till_done()
+    result = await hass.config_entries.options.async_init(init_integration.entry_id)
+    assert result["data_schema"]({})[CONF_TRVS] == [TRV_ENTITY]
 
 
 async def test_discovery_hints_default_when_unset(

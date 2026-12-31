@@ -139,3 +139,14 @@ class Band:
         Floored at the midpoint for the same anti-crossover reason.
         """
         return max(self.cool_edge - tolerance, self.target)
+
+
+@dataclass(frozen=True, slots=True)
+class MasterState:
+    """Live desired mode, preset, and bands of the whole-home thermostat."""
+
+    hvac_mode: str
+    base_band: Band
+    unboosted_band: Band
+    preset: str
+    boost_direction: str | None = None

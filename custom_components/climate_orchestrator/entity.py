@@ -5,9 +5,9 @@ from __future__ import annotations
 from typing import Any, cast
 
 from homeassistant.core import callback
-from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
+from homeassistant.util import slugify
 
 from .const import AREA_MODEL, DEFAULT_TITLE, DOMAIN, MANUFACTURER, MODEL
 from .coordinator import SmartClimateCoordinator
@@ -15,11 +15,6 @@ from .coordinator import SmartClimateCoordinator
 # HA 2026.x deprecated ``via_device`` on DeviceInfo in favour of ``via_device_id``;
 # keep the legacy key for the HA 2026.3 floor (hacs.json).
 _SUPPORTS_VIA_DEVICE_ID = "via_device_id" in DeviceInfo.__annotations__
-# Newer HA 2026 releases prepend the device's area name automatically when
-# generating entity IDs (``EntityNamePart.AREA``), so including ``area_name``
-# in the device name would double-prefix entities
-# (``living_room_living_room_thermostat``).
-_AUTO_AREA_PREFIX = hasattr(er, "EntityNamePart")
 
 
 def hub_device_info(entry_id: str) -> DeviceInfo:
@@ -37,6 +32,16 @@ def area_device_identifier(entry_id: str, area_id: str) -> str:
     return f"{entry_id}_area_{area_id}"
 
 
+def area_entity_id(domain: str, area_name: str, *parts: str) -> str:
+    """Suggest an entity ID for an entity on an area child device.
+
+    The friendly name has no area, so the device name must contain it. Newer HA
+    also puts the area before the device name in a generated ID, which gives
+    ``kitchen_kitchen_thermostat``.
+    """
+    return f"{domain}.{slugify(' '.join((area_name, 'Thermostat', *parts)))}"
+
+
 def area_device_info(
     entry_id: str,
     area_id: str,
@@ -47,7 +52,7 @@ def area_device_info(
     """Return the per-area child device (linked to the hub)."""
     info = DeviceInfo(
         identifiers={(DOMAIN, area_device_identifier(entry_id, area_id))},
-        name="Thermostat" if _AUTO_AREA_PREFIX else f"{area_name} Thermostat",
+        name=f"{area_name} Thermostat",
         manufacturer=MANUFACTURER,
         model=AREA_MODEL,
         suggested_area=area_name,

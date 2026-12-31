@@ -214,6 +214,7 @@ async def async_setup_entry(
     """Set up Climate Orchestrator from a config entry."""
     _async_remove_retired_entities(hass, entry)
     coordinator = SmartClimateCoordinator(hass, entry)
+    coordinator.control_paused = True
     hub_device = dr.async_get(hass).async_get_or_create(
         config_entry_id=entry.entry_id,
         identifiers={(DOMAIN, entry.entry_id)},
@@ -229,6 +230,8 @@ async def async_setup_entry(
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
     _async_remove_orphan_area_devices(hass, entry)
     entry.async_on_unload(entry.add_update_listener(_async_reload_entry))
+    coordinator.control_paused = False
+    await coordinator.async_refresh()
     return True
 
 
@@ -236,9 +239,12 @@ async def async_unload_entry(
     hass: HomeAssistant, entry: SmartClimateConfigEntry
 ) -> bool:
     """Unload a Climate Orchestrator config entry."""
+    entry.runtime_data.control_paused = True
     unload_ok = await hass.config_entries.async_unload_platforms(entry, PLATFORMS)
     if unload_ok:
         await entry.runtime_data.async_shutdown()
+    else:
+        entry.runtime_data.control_paused = False
     return unload_ok
 
 

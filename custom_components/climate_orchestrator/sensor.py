@@ -26,7 +26,7 @@ from homeassistant.const import PERCENTAGE, EntityCategory, UnitOfTemperature
 
 from .const import MPC_MIN_SAMPLES as MIN_SAMPLES
 from .control.comfort import effective_temperature
-from .entity import SmartClimateBaseEntity, area_device_info
+from .entity import SmartClimateBaseEntity, area_device_info, area_entity_id
 from .models import HomeAvgSource, SmartClimateData, Status
 from .sensing.registry import resolve_area_id
 
@@ -361,11 +361,15 @@ class SmartClimateMpcSensor(SmartClimateBaseEntity, SensorEntity):
         if coordinator.expose_area_climates and (
             area_id := resolve_area_id(coordinator.hass, trv_id)
         ):
+            area_name = coordinator.area_name(area_id)
             self._attr_device_info = area_device_info(
                 coordinator.entry.entry_id,
                 area_id,
-                coordinator.area_name(area_id),
+                area_name,
                 hub_device_id=coordinator.hub_device_id,
+            )
+            self.entity_id = area_entity_id(
+                "sensor", area_name, label, "mpc_learning_status"
             )
 
     @property
@@ -418,11 +422,15 @@ class SmartClimateDeviceSensor(SmartClimateBaseEntity, SensorEntity):
         if coordinator.expose_area_climates and (
             area_id := resolve_area_id(coordinator.hass, entity_id)
         ):
+            area_name = coordinator.area_name(area_id)
             self._attr_device_info = area_device_info(
                 coordinator.entry.entry_id,
                 area_id,
-                coordinator.area_name(area_id),
+                area_name,
                 hub_device_id=coordinator.hub_device_id,
+            )
+            self.entity_id = area_entity_id(
+                "sensor", area_name, label, description.key.removeprefix("device_")
             )
 
     @property

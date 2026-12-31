@@ -33,7 +33,8 @@ room* and the *whole-home average*.
 This difference stops a device from switching on and off for small changes in the
 readings.
 
-By default, the home average uses the area sensors of all rooms with managed devices.
+By default, the home average uses the area sensors of all rooms with managed devices,
+except rooms whose room thermostat is off.
 You can select your own **whole-home average temperature / humidity sensors** in the
 integration options instead, for example to include rooms without managed devices. If
 such a sensor is unavailable or stale, the calculated average replaces it. The **Home

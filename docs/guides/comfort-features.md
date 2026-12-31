@@ -40,10 +40,15 @@ A boost ends early when you select another preset, change the setpoints, or remo
 boost preset in the options. If you select Boost again, the time starts again. After a
 restart of Home Assistant, the boost continues to its original end time.
 
+If you set a target on a room thermostat while the master is in boost, only that room
+leaves the boost and keeps your target. The next boost of the master applies to all rooms
+again.
+
 **Boost in one room:** if Boost is selected in the options, each room thermostat has
 the presets **Follow master** and **Boost**. Boost on a room thermostat applies to that
 room only. It uses the same offset and duration, and then goes back to **Follow
-master**.
+master**. The room stops at its own target and ignores the home average. If the master
+is also in boost, the room boost replaces it in that room, so the two do not add up.
 
 ## The manual band
 
@@ -59,7 +64,8 @@ Each managed area has an **`<area>` band offset** (default 0 °C, from −5 to +
 - a **negative** value makes it cooler.
 
 The offset applies to the reading of that area only and never to the home average. A
-warmer bathroom thus does not change the other rooms.
+warmer bathroom thus does not change the other rooms. An area without a temperature
+reading uses the home average, so its offset has no effect.
 
 You can set the offset with its number entity, or with the room thermostat if **Expose
 per-room climate entities** is on (default).
@@ -76,8 +82,12 @@ The room stores a difference and not a fixed temperature. If you change the mast
 
 Turn a room thermostat **Off** to stop heating, cooling and dehumidification in an
 unused room, for example a guest bedroom. The reason sensor then shows
-`Paused — room off`. **Frost protection** stays active in that room. You cannot turn a
-room **On** while the master is off, because that would start the whole house.
+`Paused — room off`. **Frost protection** stays active in that room. Its sensors do not
+count in the home average, so a hot unused room does not start the other ACs.
+
+If you turn a room **On** while the master is off, the room stays idle and Home Assistant
+shows a message. The room does not start the whole house. It starts when you turn on the
+master.
 
 ## Relaxing the cooling when it's hot out (Adaptive cooling comfort)
 

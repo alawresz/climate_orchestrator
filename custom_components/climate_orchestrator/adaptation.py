@@ -76,22 +76,21 @@ class WeatherAdaptation:
         return self._adaptive_band.cool_edge if self._adaptive_band else None
 
     @callback
-    def apply(
+    def update(
         self,
         base_band: Band,
         outdoor: float | None,
         settings: RuntimeSettings,
         dt_min: float,
-    ) -> Band:
-        """Update the running-mean outdoor temp and return the band to control on.
+    ) -> None:
+        """Update the running-mean outdoor temp and the shifted preview band.
 
         Adaptive comfort only relaxes *cooling* in the heat: once the
         running-mean outdoor temperature climbs past the cool edge (plus the
         onset bias), the cool setpoint drifts up by a smooth, saturating
         amount capped at ``max_shift``. The heat edge is never touched, so a
         device is never made to work harder than the user's preset. The
-        shifted band is always computed for the preview sensors; it's only
-        *applied* when the toggle is on.
+        preview is always computed; ``coordinator.relaxed`` applies the shift.
         """
         self._rmot = running_mean_update(
             self._rmot, outdoor, dt_seconds=dt_min * 60.0, tau_seconds=RMOT_TAU_SECONDS
@@ -105,7 +104,6 @@ class WeatherAdaptation:
             response=settings.adaptive_cooling_comfort_response,
         )
         self._adaptive_band = Band(heat_edge=heat_edge, cool_edge=cool_edge)
-        return self._adaptive_band if settings.adaptive_cooling_comfort else base_band
 
     async def refresh_forecast(
         self, settings: RuntimeSettings, weather_entity: str | None

@@ -39,14 +39,14 @@ class WindowMonitor:
         self._open_context: dict[str, Context | None] = {}
         self._recheck_unsub: CALLBACK_TYPE | None = None
         self._recheck_at: float | None = None  # monotonic deadline
+        self._recheck_area: str | None = None
 
     @property
     def recheck_context(self) -> Context | None:
-        """Trigger context of the earliest-opened window awaiting recheck."""
-        if not self._open_since:
+        """Trigger context of the window whose grace delay is pending recheck."""
+        if self._recheck_area is None:
             return None
-        earliest_area = min(self._open_since, key=self._open_since.__getitem__)
-        return self._open_context.get(earliest_area)
+        return self._open_context.get(self._recheck_area)
 
     @callback
     def suppresses(
@@ -80,7 +80,7 @@ class WindowMonitor:
             self._open_since[area_id] = opened_at = now
             self._open_context[area_id] = context
             if delay_seconds > 0.0:
-                self._schedule_recheck(delay_seconds)
+                self._schedule_recheck(delay_seconds, area_id)
         elif (
             self._recheck_unsub is None
             and (remaining := delay_seconds - (now - opened_at)) > 0.0
@@ -88,11 +88,11 @@ class WindowMonitor:
             # Re-arm: a window still inside its grace period but with no timer
             # pending (e.g. an earlier-deadline window fired and was gone by
             # then) would otherwise only be caught by the next keepalive.
-            self._schedule_recheck(remaining)
+            self._schedule_recheck(remaining, area_id)
         return window_suppresses(raw_open, opened_at, now, delay_seconds)
 
     @callback
-    def _schedule_recheck(self, delay_seconds: float) -> None:
+    def _schedule_recheck(self, delay_seconds: float, area_id: str) -> None:
         """Re-run control shortly after a window's grace delay expires.
 
         One timer, earliest deadline wins: a window opening later must not
@@ -108,12 +108,17 @@ class WindowMonitor:
                 return  # an earlier (or equal) recheck is already pending
             self._recheck_unsub()
         self._recheck_at = deadline
+        self._recheck_area = area_id
 
         @callback
         def _fire(_now: object) -> None:
             self._recheck_unsub = None
             self._recheck_at = None
-            self._request_recheck()
+            try:
+                self._request_recheck()
+            finally:
+                if self._recheck_unsub is None:
+                    self._recheck_area = None
 
         # A small margin ensures the elapsed check passes when it fires.
         self._recheck_unsub = async_call_later(self._hass, delay_seconds + 0.5, _fire)
@@ -143,3 +148,4 @@ class WindowMonitor:
             self._recheck_unsub()
             self._recheck_unsub = None
             self._recheck_at = None
+        self._recheck_area = None

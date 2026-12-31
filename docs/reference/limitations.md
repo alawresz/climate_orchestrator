@@ -7,7 +7,7 @@
 - **Frost protection needs the master on.** It does not run while the whole-home
   thermostat is **Off**, and it uses radiator valves only.
 - **A room needs its own sensor.** If the area of a device has no temperature sensor,
-  the device uses the home average only.
+  the device uses the home average only, and its room thermostat rejects a new target.
 - **TRV numbers are found by name.** The MPC and offset modes look for the `number`
   entities of the TRV by name. The defaults match Zigbee2MQTT and SONOFF. For other
   brands, set the name hints in the options.

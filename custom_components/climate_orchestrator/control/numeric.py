@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-_HANDLE_EPSILON = 1e-6
-
 
 def clamp(value: float, lo: float, hi: float) -> float:
     """Clamp ``value`` to the closed interval ``[lo, hi]``.
@@ -46,10 +44,10 @@ def compute_area_offset(
     *,
     reference_low: float,
     reference_high: float,
-    displayed_low: float,
-    displayed_high: float,
     new_low: float | None = None,
     new_high: float | None = None,
+    low_moved: bool = False,
+    high_moved: bool = False,
     new_single: float | None = None,
     cool_only: bool = False,
     limit: float,
@@ -61,14 +59,13 @@ def compute_area_offset(
     (``reference_low`` / ``reference_high``), so adaptive cooling relaxation
     never leaks into the persisted offset. In dual-band rooms, moving one
     handle shifts the entire band by that handle's delta to keep the master's
-    neutral deadband intact; moving both applies the mean shift.
+    neutral deadband intact; moving both applies the mean shift. The caller says
+    which handles moved, because only it knows the display rounding.
     """
     if new_single is not None:
         reference = reference_high if cool_only else reference_low
         raw = new_single - reference
     elif new_low is not None and new_high is not None:
-        low_moved = abs(new_low - displayed_low) > _HANDLE_EPSILON
-        high_moved = abs(new_high - displayed_high) > _HANDLE_EPSILON
         if low_moved and not high_moved:
             raw = new_low - reference_low
         elif high_moved and not low_moved:

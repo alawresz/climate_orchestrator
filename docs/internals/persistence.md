@@ -19,10 +19,24 @@ The entities restore the rest themselves (`RestoreNumber` and `RestoreEntity`):
 
 - all numbers, switches and selects;
 - the mode, preset and manual band of the master;
-- the `room_enabled` flag of each room. It comes from the attribute and not from the state
-  of the entity. While the master is off, each room entity also shows `off`, so the state
-  would turn rooms off by mistake;
-- an active [boost](../guides/comfort-features.md#boost) with its original end time.
+- the `room_enabled` flag of each room, and whether the room left the boost of the master;
+- an active [boost](../guides/comfort-features.md#boost) of the master or of a room, with
+  its original end time.
+
+The climate entities use extra restore data and not their state, for three reasons:
+
+- The targets in the state contain the boost and the adaptive cooling shift. A restore from
+  them would make the boost permanent and add the shift again at each restart.
+- While the master is off, each room entity also shows `off`, so the state would turn rooms
+  off by mistake.
+- While an entity is unavailable, Home Assistant removes its mode and its attributes.
+
+The master reads its old state only if there is no extra data, which is the first start after
+an upgrade from release 0.36 or older.
+
+Control is paused (`coordinator.control_paused`) until all entities are restored, and while
+they unload. Before that, the master reads as `off`, and each reload would stop the devices
+that run. Setup ends with one full control cycle.
 
 These are *not* persisted:
 

@@ -15,6 +15,7 @@ from homeassistant.config_entries import (
     OptionsFlow,
 )
 from homeassistant.core import callback
+from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers import selector
 import voluptuous as vol
 
@@ -40,9 +41,6 @@ from .devices.trv import LOCAL_CALIBRATION_HINTS, VALVE_OPENING_HINTS
 if TYPE_CHECKING:
     from .coordinator import SmartClimateConfigEntry
 
-_CLIMATE_SELECTOR = selector.EntitySelector(
-    selector.EntitySelectorConfig(domain="climate", multiple=True)
-)
 _TEMP_SENSOR_SELECTOR = selector.EntitySelector(
     selector.EntitySelectorConfig(domain="sensor", device_class="temperature")
 )
@@ -77,16 +75,22 @@ def _optional(key: str, suggested: Any | None) -> vol.Optional:
     return vol.Optional(key, description={"suggested_value": suggested})
 
 
-def _build_schema(defaults: dict[str, Any]) -> vol.Schema:
+def _build_schema(defaults: dict[str, Any], own_climates: list[str]) -> vol.Schema:
     """Build the device/sensor selection schema, pre-filled with defaults."""
+    # A cycle that commands one of our own thermostats waits for itself forever.
+    climates = selector.EntitySelector(
+        selector.EntitySelectorConfig(
+            domain="climate", multiple=True, exclude_entities=own_climates
+        )
+    )
+
+    def selected(key: str) -> list[str]:
+        return [eid for eid in defaults.get(key, []) if eid not in own_climates]
+
     return vol.Schema(
         {
-            vol.Optional(
-                CONF_TRVS, default=list(defaults.get(CONF_TRVS, []))
-            ): _CLIMATE_SELECTOR,
-            vol.Optional(
-                CONF_ACS, default=list(defaults.get(CONF_ACS, []))
-            ): _CLIMATE_SELECTOR,
+            vol.Optional(CONF_TRVS, default=selected(CONF_TRVS)): climates,
+            vol.Optional(CONF_ACS, default=selected(CONF_ACS)): climates,
             _optional(
                 CONF_OUTDOOR_SENSOR, defaults.get(CONF_OUTDOOR_SENSOR)
             ): _TEMP_SENSOR_SELECTOR,
@@ -153,7 +157,7 @@ class SmartClimateConfigFlow(ConfigFlow, domain=DOMAIN):
         # HA 2026.10+ types this as probatio, which older supported HA does not ship.
         return self.async_show_form(
             step_id="user",
-            data_schema=_build_schema(user_input or {}),  # type: ignore[arg-type]
+            data_schema=_build_schema(user_input or {}, []),  # type: ignore[arg-type]
             errors=errors,
         )
 
@@ -181,8 +185,17 @@ class SmartClimateOptionsFlow(OptionsFlow):
                 return self.async_create_entry(title="", data=user_input)
 
         current = {**self.config_entry.data, **self.config_entry.options}
+        own_climates = [
+            entity.entity_id
+            for entity in er.async_entries_for_config_entry(
+                er.async_get(self.hass), self.config_entry.entry_id
+            )
+            if entity.domain == "climate"
+        ]
         return self.async_show_form(
             step_id="init",
-            data_schema=_build_schema(user_input or current),  # type: ignore[arg-type]
+            data_schema=_build_schema(  # type: ignore[arg-type]
+                user_input or current, own_climates
+            ),
             errors=errors,
         )

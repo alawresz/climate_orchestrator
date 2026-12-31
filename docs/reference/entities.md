@@ -38,11 +38,14 @@ the master plus the **band offset** of the area:
 
 - A new target temperature changes the `<area> band offset`. In a room with two
   setpoints, both move by the same amount. The room still follows the preset of the
-  master.
+  master. If the area has no temperature reading, or if the band offset number is
+  disabled, the room rejects a new target.
 - **Off** stops heating, cooling and dry mode in that room (`Paused — room off`). **Frost
-  protection** stays active. You cannot turn a room on while the master is off.
+  protection** stays active. The sensors of that room do not count in the home average.
+  A room that you turn on while the master is off stays idle until you turn on the master.
 - The presets are `Follow master` and `Boost`, if Boost is selected in the options.
-  Boost applies to that room only.
+  Boost applies to that room only. If the master is also in boost, the room moves by
+  the boost offset only once. A new target takes the room out of the boost of the master.
 - A change on a room thermostat ends the
   [manual overrides](../guides/how-it-controls.md#manual-override-takeover) in that room
   only.

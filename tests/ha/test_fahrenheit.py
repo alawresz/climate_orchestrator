@@ -294,3 +294,35 @@ async def test_manual_band_survives_a_restart(
     assert state.attributes["base_target_temp_low"] == 20.0
     assert state.attributes["base_target_temp_high"] == 25.0
     assert state.attributes["target_temp_low"] == 68
+
+
+@pytest.mark.parametrize(
+    ("low", "high", "expected"),
+    [
+        (69, 78, (71, 78)),  # only the high handle
+        (71, 76, (71, 78)),  # only the low handle
+        (69, 76, (69, 76)),  # neither: 69 °F reads back as 20.56, not 20.5
+        (71, 78, (71, 78)),
+    ],
+)
+async def test_room_drag_compares_the_rounded_handles(
+    hass: HomeAssistant,
+    entry: MockConfigEntry,
+    living_area: str,
+    entity_id_for: Callable[[str, str], str],
+    low: int,
+    high: int,
+    expected: tuple[int, int],
+) -> None:
+    """The untouched handle comes back in whole degrees and must not count."""
+    room = entity_id_for("climate", f"{entry.entry_id}_area_climate_{living_area}")
+    before = hass.states.get(room).attributes
+    assert (before["target_temp_low"], before["target_temp_high"]) == (69, 76)
+    await hass.services.async_call(
+        "climate",
+        "set_temperature",
+        {ATTR_ENTITY_ID: room, "target_temp_low": low, "target_temp_high": high},
+        blocking=True,
+    )
+    after = hass.states.get(room).attributes
+    assert (after["target_temp_low"], after["target_temp_high"]) == expected

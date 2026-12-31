@@ -37,8 +37,9 @@ not an independent thermostat.
   sensors, and the diagnostics of devices without an area.
 - **Area device** (`identifiers={(DOMAIN, f"{entry_id}_area_{area_id}")}`). It has
   `suggested_area=area_name` and a link to the hub: `via_device_id` on newer Home Assistant
-  versions, and `via_device` on 2026.3. Its name is `"Thermostat"` where Home Assistant adds the
-  area name (`EntityNamePart.AREA`), or `f"{area_name} Thermostat"` on 2026.3. It has:
+  versions, and `via_device` on 2026.3. Its name is `f"{area_name} Thermostat"`, because the
+  friendly name, which HomeKit and notifications use, does not contain the area. Newer versions
+  also put the area before a generated entity ID, so the entities suggest their own ID. It has:
     - **The room climate entity** (`unique_id=f"{entry_id}_area_climate_{area_id}"`). With
       `_attr_name=None`, its ID does not collide with a physical entity such as
       `climate.kitchen`.
@@ -66,25 +67,34 @@ not an independent thermostat.
     - The entity shows the displayed band of the master (with the adaptive cooling shift) plus
       the offset and the room boost, within `[MIN_TEMP, MAX_TEMP]`.
     - `set_temperature` stores the difference between the new target and the displayed band of the
-      master as the `band_offset`. The adaptive shift thus does not become part of the offset. The
-      value is rounded to `TARGET_TEMP_STEP` and limited to ±`AREA_BAND_OFFSET_LIMIT`.
+      master without a boost as the `band_offset`. The adaptive shift and the boost thus do not
+      become part of the offset. The value is rounded to `TARGET_TEMP_STEP` and limited to
+      ±`AREA_BAND_OFFSET_LIMIT`. If the master is in boost, the room leaves that boost.
     - With two setpoints, a change of one moves both by the same amount, so the neutral zone keeps
       its size. A change of both uses the mean.
+    - A room without an area reading rejects a new target, because the engine does not apply the
+      offset to the home average. A room with a disabled offset number also rejects it, because that
+      number stores the offset.
     - The room stores an offset and not a temperature, so it follows each preset change of the
       master.
 
 - **Mode:**
 
-    - Each room has a `room_enabled` flag (default `True`, restored after a restart).
+    - Each room has a `room_enabled` flag (default `True`). It is restored from extra data, because
+      an unavailable entity loses its attributes.
     - The room shows `OFF` if the master is off or `room_enabled` is `False`.
     - `OFF` stops heating, cooling and dry mode in the area with the reason `"room_off"`. **Frost
-      protection still runs**, because the engine checks it first.
-    - To turn a room on while the master is off raises a translated `ServiceValidationError`.
-      Otherwise the room would go back to `OFF` without a reason, or the whole house would start.
+      protection still runs**, because the engine checks it first. The sensors of the area do not
+      count in the home average.
+    - To turn a room on while the master is off sets `room_enabled` and then raises a translated
+      `ServiceValidationError`. Without the error, the room would show `OFF` without a reason. One
+      call can turn on the master and its rooms in any order, so the check runs at the end of the
+      call.
 
 - **Preset:** rooms do not have `home`, `sleep`, `away` or `manual`. If boost is selected in the
   options, a room has `follow_master` and `boost`. A room boost uses `boost_offset` and
-  `boost_duration` for that room only.
+  `boost_duration` for that room only. It replaces a boost of the whole home in that room. The
+  engine uses only the reading of that room, so that the boost stops at its target.
 
 - **State:**
 

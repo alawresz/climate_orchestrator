@@ -14,7 +14,7 @@ from .const import (
     PRESET_BOOST,
     TARGET_TEMP_STEP,
 )
-from .entity import area_device_info, hub_device_info
+from .entity import area_device_info, area_entity_id, hub_device_info
 from .settings import (
     AC_DRAIN_NUMBER_SETTINGS,
     BOOST_NUMBER_SETTINGS,
@@ -26,7 +26,7 @@ from .settings import (
 )
 
 if TYPE_CHECKING:
-    from homeassistant.core import HomeAssistant
+    from homeassistant.core import Context, HomeAssistant
     from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
     from .coordinator import SmartClimateConfigEntry, SmartClimateCoordinator
@@ -151,10 +151,19 @@ class SmartClimateAreaOffsetNumber(_RestoredSettingNumber):
             if coordinator.expose_area_climates
             else hub_device_info(coordinator.entry.entry_id)
         )
+        if coordinator.expose_area_climates:
+            self.entity_id = area_entity_id("number", area_name, "band offset")
 
     @callback
-    def _write_offset_from_climate(self, value: float) -> None:
+    def _write_offset_from_climate(
+        self, value: float, context: Context | None = None
+    ) -> None:
         """Update the persisted offset without triggering a second refresh."""
+        if context is not None:
+            self.async_set_context(context)
+        else:
+            self._context = None
+            self._context_set = None
         self._attr_native_value = value
         self.async_write_ha_state()
 
