@@ -736,8 +736,8 @@ class SmartClimateCoordinator(DataUpdateCoordinator[SmartClimateData]):
         return runtime.mpc if runtime else None
 
     @callback
-    def mpc_diagnostics(self) -> dict[str, dict[str, float | int]]:
-        """Learned MPC parameters per TRV (gain, loss, sample count).
+    def mpc_diagnostics(self) -> dict[str, dict[str, float | int | None]]:
+        """Learned MPC parameters per TRV (gain, loss, fit errors, samples).
 
         ``params`` is pinned per controller (an atomic read of the frozen
         pair) so a re-identification on the executor thread can't hand back a
@@ -747,6 +747,8 @@ class SmartClimateCoordinator(DataUpdateCoordinator[SmartClimateData]):
             trv_id: {
                 "gain": (params := controller.params).gain,
                 "loss": params.loss,
+                "model_error": controller.fit_rmse(),
+                "relative_fit_error": controller.relative_fit_error(),
                 "samples": len(controller.history),
             }
             for trv_id, rt in self._devices.items()

@@ -333,9 +333,9 @@ class SmartClimateMpcSensor(SmartClimateBaseEntity, SensorEntity):
     """One MPC diagnostic per TRV: a learning-status enum with the model attached.
 
     The status is the at-a-glance value; the slow-moving learned numbers
-    (heating gain, heat loss, fit RMSE, sample count) ride along as attributes
-    rather than as separate MEASUREMENT sensors — they are debugging context,
-    not trends worth a recorder series each.
+    (heating gain, heat loss, fit RMSE, relative fit error, sample count) ride
+    along as attributes rather than as separate MEASUREMENT sensors — they are
+    debugging context, not trends worth a recorder series each.
     """
 
     _attr_entity_category = EntityCategory.DIAGNOSTIC
@@ -370,12 +370,16 @@ class SmartClimateMpcSensor(SmartClimateBaseEntity, SensorEntity):
             return None
         # Pin params once: the MPC math may re-identify the fit from an executor
         # thread between attribute reads, which would otherwise mix gain from
-        # one fit with loss from the next. (fit_rmse already reads a snapshot.)
+        # one fit with loss from the next. (fit_rmse and relative_fit_error
+        # each read a snapshot.)
         params = controller.params
         return {
             "heating_gain": params.gain,  # K/min at 100 % valve
             "heat_loss": params.loss,  # 1/min toward outdoors
             "model_error": controller.fit_rmse(),  # °C RMSE; None until ready
+            "relative_fit_error": (
+                controller.relative_fit_error()
+            ),  # normalised; None until ready/moving
             "samples": len(controller.history),
         }
 

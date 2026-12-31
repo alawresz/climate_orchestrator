@@ -104,9 +104,14 @@ estimates plus residual diagnostics.
 
 The fit's quality is surfaced per TRV: `MpcController.fit_rmse()` returns the
 root-mean-square residual (K/step) of the current `(gain, loss)` over the
-sample history, exposed as the `model_error` attribute on the
-`<trv>_mpc_learning_status` diagnostic sensor (alongside `heating_gain`,
-`heat_loss`, and `samples`) as a model-confidence figure.
+sample history, and `MpcController.relative_fit_error()` normalises that
+residual by the RMS of the observed per-step temperature changes (`0` is a
+perfect fit, `~1` explains no more than predicting "no change", `None` until
+enough samples or when the room is too static to judge). Both are exposed on
+the `<trv>_mpc_learning_status` diagnostic sensor as `model_error` and
+`relative_fit_error` (alongside `heating_gain`, `heat_loss`, and `samples`)
+and included in downloadable diagnostics. A `relative_fit_error` at or above
+`MPC_POOR_FIT_RATIO` (`0.8`) sustained for 24 hours raises the poor-fit repair.
 
 ## Kalman observer
 

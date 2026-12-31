@@ -175,6 +175,9 @@ async def test_mpc_learning_status_ready_with_enough_history(
     assert state.attributes["samples"] == MIN_SAMPLES
     assert state.attributes["heating_gain"] == controller.params.gain
     assert state.attributes["heat_loss"] == controller.params.loss
+    assert state.attributes["model_error"] == controller.fit_rmse()
+    assert state.attributes["relative_fit_error"] == controller.relative_fit_error()
+    assert state.attributes["relative_fit_error"] is not None
 
 
 async def test_home_avg_source_sensor_defaults_to_computed(
