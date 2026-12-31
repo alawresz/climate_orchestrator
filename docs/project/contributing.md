@@ -8,7 +8,7 @@ try your changes in Home Assistant, use the
 
 The project uses [uv](https://github.com/astral-sh/uv), [ruff](https://docs.astral.sh/ruff/),
 [mypy](https://mypy-lang.org/), and [pytest](https://pytest.org/) with
-[`pytest-homeassistant-custom-component`](https://github.com/MatthewFlamm/pytest-homeassistant-custom-component).
+[`pytest-homeassistant`](https://github.com/home-assistant/core/tree/dev/packages/pytest-homeassistant).
 
 ```bash
 uv venv --python 3.14 && uv sync --dev   # create env, install deps
@@ -35,7 +35,7 @@ uv run --group docs mkdocs serve
   docs, usually the [reference](../reference/entities.md) or
   [How it controls](../guides/how-it-controls.md). If the design changes, update the
   internals. Test logic with unit tests, and Home Assistant code with
-  `pytest-homeassistant-custom-component`.
+  `pytest-homeassistant`.
 - **Keep `strings.json` and `translations/en.json` identical.** Edit one and copy it over the
   other. CI and pre-commit fail if they are different.
 - **Your commit message starts a release.** `fix:` gives a patch version, `feat:` a minor

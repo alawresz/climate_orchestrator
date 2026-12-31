@@ -184,9 +184,9 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      # Upstream only publishes a moving branch (no tags/releases to pin);
-      # accepted: the job runs with a read-only token on a public repo.
-      - uses: home-assistant/actions/hassfest@master # zizmor: ignore[unpinned-uses]
+      # The pin covers only the wrapper: it runs the moving `hassfest` image, so
+      # the checks stay current. Accepted: the job has a read-only token.
+      - uses: home-assistant/actions/hassfest@07f46fd2e19967768b5fd3000f91f857452b767c # 2026.11.0
 
   hacs:
     name: HACS validation
@@ -198,8 +198,9 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      # Same accepted risk as hassfest: validation-only, read-only token.
-      - uses: hacs/action@main # zizmor: ignore[unpinned-uses]
+      # Same as hassfest: the pinned wrapper runs the moving `main` image. The
+      # newest tag (22.5.0) is years behind, so this is a commit of `main`.
+      - uses: hacs/action@1ebf01c408f29afcb6406bd431bc98fd8cbb15aa # main
         with:
           # Do not add `ignore`: the Marketplace catalog (hacs/default) rejects
           # repositories that skip a check.

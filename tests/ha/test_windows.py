@@ -11,7 +11,7 @@ from datetime import timedelta
 
 from freezegun.api import FrozenDateTimeFactory
 from homeassistant.core import HomeAssistant
-from pytest_homeassistant_custom_component.common import async_fire_time_changed
+from pytest_homeassistant.common import async_fire_time_changed
 
 from custom_components.climate_orchestrator.models import DeviceReading
 from custom_components.climate_orchestrator.windows import WindowMonitor

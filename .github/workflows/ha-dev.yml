@@ -38,20 +38,21 @@ jobs:
       - name: Install dependencies (locked)
         run: uv sync --dev
       - name: Upgrade homeassistant to the latest pre-release
-        # Overrides the PHACC-pinned HA inside the synced venv. If no beta is
-        # newer than stable, this is a no-op and the run mirrors regular CI.
+        # Overrides the locked HA inside the synced venv. pytest-homeassistant
+        # pins the HA of the same version, so the two must move together.
+        # `--no-sync`: a plain `uv run` puts the locked versions back.
         run: |
-          uv pip install --prerelease=allow --upgrade homeassistant
-          uv run python -c "import homeassistant.const as c; print('HA', c.__version__)"
+          uv pip install --prerelease=allow --upgrade homeassistant pytest-homeassistant
+          uv run --no-sync python -c "import homeassistant.const as c; print('HA', c.__version__)"
       - name: pytest
         env:
           HYPOTHESIS_PROFILE: ci
-        run: uv run pytest --timeout=120
+        run: uv run --no-sync pytest --timeout=120
       - name: mypy
         # Beta breakage often shows up as signature changes before any test
         # fails; run even if pytest already failed for the fuller picture.
         if: ${{ !cancelled() }}
-        run: uv run mypy custom_components/climate_orchestrator
+        run: uv run --no-sync mypy custom_components/climate_orchestrator
       - name: File a tracking issue on failure
         if: failure()
         env:
@@ -104,19 +105,21 @@ jobs:
           python-version: "3.14"
       - name: pytest against HA 2026.3 (the hacs.json floor)
         # The lockfile targets current HA, so this builds an ephemeral unlocked
-        # env instead: PHACC 0.13.320 is the last build pinned to HA 2026.3.x
-        # and brings the whole matching test stack; the rest mirrors the dev
-        # group's non-PHACC test deps.
+        # env instead. pytest-homeassistant starts at HA 2026.11, so the floor
+        # needs its predecessor: 0.13.320 is the last build pinned to HA 2026.3.x.
+        # Only the module name differs, hence the sed.
         env:
           HYPOTHESIS_PROFILE: ci
-        run: >-
-          uv run --no-project --python 3.14
-          --with "pytest-homeassistant-custom-component==0.13.320"
-          --with "scipy>=1.11"
-          --with "hypothesis>=6.0"
-          --with "pytest-randomly>=3.15"
-          --with "pytest-timeout>=2.3"
-          pytest --timeout=120
+        run: |
+          grep -rl pytest_homeassistant tests \
+            | xargs sed -i 's/pytest_homeassistant/&_custom_component/g'
+          uv run --no-project --python 3.14 \
+            --with "pytest-homeassistant-custom-component==0.13.320" \
+            --with "scipy>=1.11" \
+            --with "hypothesis>=6.0" \
+            --with "pytest-randomly>=3.15" \
+            --with "pytest-timeout>=2.3" \
+            pytest --timeout=120
       - name: File a tracking issue on failure
         if: failure()
         env:

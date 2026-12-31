@@ -1,7 +1,7 @@
 # Testing
 
 The control code has unit, property, snapshot and mutation tests. The Home Assistant code
-has integration tests with `pytest-homeassistant-custom-component`.
+has integration tests with `pytest-homeassistant`.
 
 ## Layout
 

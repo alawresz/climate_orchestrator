@@ -12,7 +12,7 @@ from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import entity_registry as er
 from homeassistant.util import dt as dt_util
 import pytest
-from pytest_homeassistant_custom_component.common import MockConfigEntry
+from pytest_homeassistant.common import MockConfigEntry
 
 from custom_components.climate_orchestrator.models import HomeAvgSource
 from custom_components.climate_orchestrator.sensing.registry import build_snapshot
@@ -321,11 +321,15 @@ async def test_entity_with_a_deleted_area_resolves_no_sensors(
     entry = registry.async_get_or_create(
         "climate", "test", "u_ghost_area", suggested_object_id="trv_1"
     )
-    registry.async_update_entity(entry.entity_id, area_id="ghost_area")
+    areas = ar.async_get(hass)
+    ghost = areas.async_create("Ghost Area")
+    registry.async_update_entity(entry.entity_id, area_id=ghost.id)
+    # Not async_delete: it also clears the entity's area id, which hides the race.
+    del areas.areas[ghost.id]
     hass.states.async_set(TRV_ENTITY, "heat")
 
     reading = build_snapshot(hass, [TRV_ENTITY]).readings[TRV_ENTITY]
-    assert reading.area_id == "ghost_area"
+    assert reading.area_id == ghost.id
     assert reading.area_temperature_sensor is None
     assert reading.area_temperature is None
 

@@ -5,17 +5,17 @@ workflows.
 
 ## Stack at a glance
 
-| Concern       | Choice                                                 | Notes                                              |
-| ------------- | ------------------------------------------------------ | -------------------------------------------------- |
-| Env/deps      | **uv**                                                 | Lockfile, and `uv run` for tasks.                  |
-| Lint + format | **ruff**                                               | Lint and format.                                   |
-| Types         | **mypy**                                               | See [below](#mypy-strict-config).                  |
-| Tests         | **pytest** + **pytest-homeassistant-custom-component** | The `hass` fixture and helpers for config entries. |
-| Snapshots     | **syrupy**                                             | Entity-state and diagnostics snapshot tests.       |
-| Coverage      | **pytest-cov**                                         | CI fails below 97% (line and branch).              |
-| Hooks         | **pre-commit**                                         | See [below](#pre-commit).                          |
-| CI            | **GitHub Actions**                                     | See below.                                         |
-| HA validation | **hassfest** + **HACS action**                         | Checks of the manifest and the HACS package.       |
+| Concern       | Choice                                | Notes                                              |
+| ------------- | ------------------------------------- | -------------------------------------------------- |
+| Env/deps      | **uv**                                | Lockfile, and `uv run` for tasks.                  |
+| Lint + format | **ruff**                              | Lint and format.                                   |
+| Types         | **mypy**                              | See [below](#mypy-strict-config).                  |
+| Tests         | **pytest** + **pytest-homeassistant** | The `hass` fixture and helpers for config entries. |
+| Snapshots     | **syrupy**                            | Entity-state and diagnostics snapshot tests.       |
+| Coverage      | **pytest-cov**                        | CI fails below 97% (line and branch).              |
+| Hooks         | **pre-commit**                        | See [below](#pre-commit).                          |
+| CI            | **GitHub Actions**                    | See below.                                         |
+| HA validation | **hassfest** + **HACS action**        | Checks of the manifest and the HACS package.       |
 
 ## uv and the lockfile
 
@@ -107,8 +107,8 @@ the next successful run.
 ### Other workflows
 
 - **`scorecard.yml`** runs the OpenSSF Scorecard each week.
-- **`codeql.yml`** runs CodeQL on the Python code and the workflows, each week and on each push
-  to `main`.
+- **`codeql.yml`** runs CodeQL on the Python code and the workflows, each week, on each push
+  to `main` and on each pull request.
 - **`dependabot-automerge.yml`** merges minor and patch updates from Dependabot when CI is
   green. You must merge major updates by hand.
 - **`docs.yml`** publishes the docs with mike to GitHub Pages. `release.yml` starts it for a
@@ -127,8 +127,9 @@ default does not need them.
 
 ## Supply-chain notes
 
-- Third-party actions are **pinned by commit SHA**, and Dependabot updates them. The exceptions
-  are `hassfest@master` and `hacs@main`, which cannot be pinned.
+- Third-party actions are **pinned by commit SHA**, and Dependabot updates them. The
+  `hassfest` and HACS actions are only wrappers: they start a container image that is not
+  pinned, so the checks always use the newest rules.
 - **zizmor** checks the workflows. Each accepted finding has a comment with the reason.
 - The release job runs only if `head_repository == github.repository`.
 - Each release has a build provenance (see [Releases](releases.md)).

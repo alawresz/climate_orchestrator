@@ -10,7 +10,7 @@ from homeassistant.helpers import area_registry as ar
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import entity_registry as er
 import pytest
-from pytest_homeassistant_custom_component.common import MockConfigEntry
+from pytest_homeassistant.common import MockConfigEntry
 
 from custom_components.climate_orchestrator.const import (
     CONF_ACS,
@@ -30,8 +30,8 @@ from tests.conftest import (
 def auto_enable_disabled_entities() -> Generator[None]:
     """Create default-disabled entities (runtime/cycle counters) in tests.
 
-    Inlined from HA core's ``entity_registry_enabled_by_default`` fixture
-    (tests/components/conftest.py), which PHACC does not ship.
+    Inlined from HA core's ``entity_registry_enabled_by_default`` fixture,
+    because the old test package that tests the HA floor does not ship it.
     """
     with patch(
         "homeassistant.helpers.entity.Entity.entity_registry_enabled_default",
@@ -45,7 +45,10 @@ def auto_enable_disabled_entities() -> Generator[None]:
 def auto_enable_custom_integrations(
     enable_custom_integrations: None,  # noqa: ARG001 - fixture wired by name
 ) -> None:
-    """Enable loading of custom integrations in every test."""
+    """Enable loading of custom integrations in every test.
+
+    Current HA does this by default. The HA floor in ha-dev.yml does not.
+    """
     return
 
 

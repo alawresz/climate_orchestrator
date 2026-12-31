@@ -4,9 +4,12 @@ name: CodeQL
 # next to ruff/mypy is modest; the actions pack covers workflow-injection
 # patterns (complementing zizmor) and keeps the Security → Code scanning
 # panel fed. Runs on every push to main — unfiltered, so workflow and config
-# changes are analyzed too — plus weekly for newly added queries.
+# changes are analyzed too — plus weekly for newly added queries. Scorecard's
+# SAST check counts only the scans on the head commit of merged PRs.
 on:
   push:
+    branches: [main]
+  pull_request:
     branches: [main]
   schedule:
     - cron: "0 7 * * 3" # Wednesdays 07:00 UTC
