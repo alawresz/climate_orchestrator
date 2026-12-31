@@ -68,7 +68,7 @@ class SmartClimateSwitch(SwitchEntity, RestoreEntity):
     async def _set(self, is_on: bool) -> None:
         self._attr_is_on = is_on
         self.async_write_ha_state()
-        await self._coordinator.async_refresh()
+        await self._coordinator.async_refresh_with_context(self._context)
 
     async def async_turn_on(self, **_kwargs: Any) -> None:
         """Enable the feature."""

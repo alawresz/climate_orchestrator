@@ -59,4 +59,4 @@ class SmartClimateCalibrationSelect(SelectEntity, RestoreEntity):
         """Persist the chosen mode and re-run control."""
         self._attr_current_option = option
         self.async_write_ha_state()
-        await self._coordinator.async_refresh()
+        await self._coordinator.async_refresh_with_context(self._context)

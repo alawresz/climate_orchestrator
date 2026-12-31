@@ -33,7 +33,7 @@ from .const import (
 from .models import Status
 
 if TYPE_CHECKING:
-    from homeassistant.core import HomeAssistant
+    from homeassistant.core import Context, HomeAssistant
 
     from .control.engine import DeviceDecision
     from .models import SmartClimateData
@@ -54,10 +54,18 @@ class EventBridge:
         self._last_status: Status | None = None
 
     @callback
-    def fire(self, event_type: str, data: dict[str, Any]) -> None:
+    def fire(
+        self,
+        event_type: str,
+        data: dict[str, Any],
+        *,
+        context: Context | None = None,
+    ) -> None:
         """Fire one bus event (single event type, discriminated by ``type``)."""
         self._hass.bus.async_fire(
-            EVENT_CLIMATE_ORCHESTRATOR, {"type": event_type, **data}
+            EVENT_CLIMATE_ORCHESTRATOR,
+            {"type": event_type, **data},
+            context=context,
         )
 
     @callback
@@ -85,6 +93,8 @@ class EventBridge:
         window_state: dict[str, bool],
         settings: RuntimeSettings,
         decisions: dict[str, DeviceDecision],
+        *,
+        context: Context | None = None,
     ) -> None:
         """Fire bus events (and sync notifications) on operational transitions.
 
@@ -102,6 +112,7 @@ class EventBridge:
             self.fire(
                 EVENT_TYPE_FROST_STARTED if frost else EVENT_TYPE_FROST_ENDED,
                 {"entities": frosty},
+                context=context,
             )
             self._sync_notification(
                 "frost_protection",
@@ -122,6 +133,7 @@ class EventBridge:
                 if dew
                 else EVENT_TYPE_DEHUMIDIFYING_ENDED,
                 {"entities": drying},
+                context=context,
             )
 
         drain = any(d.reason == "drain_full" for d in decisions.values())
@@ -134,6 +146,7 @@ class EventBridge:
                 if drain
                 else EVENT_TYPE_DRAIN_PAUSE_ENDED,
                 {"entities": drained},
+                context=context,
             )
             self._sync_notification(
                 "ac_drain_full",
@@ -163,6 +176,7 @@ class EventBridge:
                         "entity_id": entity_id,
                         "area_id": reading.area_id if reading else None,
                     },
+                    context=context,
                 )
         self._window_paused = paused
 
@@ -177,6 +191,7 @@ class EventBridge:
                     "to": status.value,
                     "unavailable_devices": sorted(data.unavailable_devices),
                 },
+                context=context,
             )
             self._sync_notification(
                 "degraded",

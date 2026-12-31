@@ -25,7 +25,7 @@ from .profiles import profile_for_entity
 from .reconcile import reconcile
 
 if TYPE_CHECKING:
-    from homeassistant.core import HomeAssistant
+    from homeassistant.core import Context, HomeAssistant
 
     from .profiles import DeviceProfile
 
@@ -71,7 +71,9 @@ class ClimateAdapter:
         attrs = state.attributes if state is not None else {}
         return self.profile.capabilities(attrs, self._unit)
 
-    async def apply(self, command: DeviceCommand) -> None:
+    async def apply(
+        self, command: DeviceCommand, *, context: Context | None = None
+    ) -> None:
         """Issue the minimal service calls to reach ``command``."""
         state = self.read()
         if not state.available:
@@ -87,6 +89,7 @@ class ClimateAdapter:
                     ATTR_HVAC_MODE: writes.set_hvac_mode.value,
                 },
                 blocking=True,
+                context=context,
             )
         if writes.set_temperature is not None:
             await self.hass.services.async_call(
@@ -97,4 +100,5 @@ class ClimateAdapter:
                     ATTR_TEMPERATURE: from_celsius(writes.set_temperature, self._unit),
                 },
                 blocking=True,
+                context=context,
             )

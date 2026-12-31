@@ -57,6 +57,16 @@ change, any managed-device state change, target/preset/mode change, a
 feature-flag entity change, and a periodic keepalive
 (`UPDATE_INTERVAL_SECONDS`, default 60 s, to re-assert offsets and run MPC).
 
+**Context propagation.** Each event- or service-triggered cycle latches the
+originating Home Assistant `Context` (reusing the same `context_id` so the
+logbook's device/entity queries can link it) and forwards it to
+`ClimateAdapter` calls, TRV number writes, bus events, and
+`SmartClimateBaseEntity` state updates. `WindowMonitor` and `DrainMonitor` keep
+the opening/tripping context across their grace delays. The cycle context is
+cleared as soon as listeners finish updating (and on boost timer expiry), so
+periodic keepalives and unattributed timers never reuse an earlier action's
+cause.
+
 ### One control cycle
 
 ```mermaid

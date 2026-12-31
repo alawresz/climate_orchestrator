@@ -108,7 +108,7 @@ class _RestoredSettingNumber(RestoreNumber):
         """Persist a new value and re-run control."""
         self._attr_native_value = value
         self.async_write_ha_state()
-        await self._coordinator.async_refresh()
+        await self._coordinator.async_refresh_with_context(self._context)
 
 
 class SmartClimateNumber(_RestoredSettingNumber):

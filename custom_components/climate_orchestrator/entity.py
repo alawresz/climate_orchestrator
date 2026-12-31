@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from homeassistant.core import callback
 from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
@@ -28,3 +29,13 @@ class SmartClimateBaseEntity(CoordinatorEntity[SmartClimateCoordinator]):
         """Initialise the base entity and attach it to the hub device."""
         super().__init__(coordinator)
         self._attr_device_info = hub_device_info(coordinator.entry.entry_id)
+
+    @callback
+    def _handle_coordinator_update(self) -> None:
+        """Write state under the cycle's triggering context, if any."""
+        if (context := self.coordinator.cycle_context) is not None:
+            self.async_set_context(context)
+        else:
+            self._context = None
+            self._context_set = None
+        super()._handle_coordinator_update()

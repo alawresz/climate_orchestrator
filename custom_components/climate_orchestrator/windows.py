@@ -21,7 +21,7 @@ from .control.window import window_suppresses
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterable
 
-    from homeassistant.core import CALLBACK_TYPE, HomeAssistant
+    from homeassistant.core import CALLBACK_TYPE, Context, HomeAssistant
 
     from .models import DeviceReading
 
@@ -36,11 +36,26 @@ class WindowMonitor:
         self._hass = hass
         self._request_recheck = request_recheck
         self._open_since: dict[str, float] = {}
+        self._open_context: dict[str, Context | None] = {}
         self._recheck_unsub: CALLBACK_TYPE | None = None
         self._recheck_at: float | None = None  # monotonic deadline
 
+    @property
+    def recheck_context(self) -> Context | None:
+        """Trigger context of the earliest-opened window awaiting recheck."""
+        if not self._open_since:
+            return None
+        earliest_area = min(self._open_since, key=self._open_since.__getitem__)
+        return self._open_context.get(earliest_area)
+
     @callback
-    def suppresses(self, reading: DeviceReading, delay_seconds: float) -> bool:
+    def suppresses(
+        self,
+        reading: DeviceReading,
+        delay_seconds: float,
+        *,
+        context: Context | None = None,
+    ) -> bool:
         """Debounced window-open for a device: open only after the grace delay.
 
         Tracks when each area's window first opened and suppresses heating/
@@ -53,6 +68,7 @@ class WindowMonitor:
         if not raw_open:
             if area_id is not None:
                 self._open_since.pop(area_id, None)
+                self._open_context.pop(area_id, None)
             return False
         if area_id is None:
             # No area key to debounce against; honour the delay only as on/off.
@@ -62,6 +78,7 @@ class WindowMonitor:
         opened_at = self._open_since.get(area_id)
         if opened_at is None:
             self._open_since[area_id] = opened_at = now
+            self._open_context[area_id] = context
             if delay_seconds > 0.0:
                 self._schedule_recheck(delay_seconds)
         elif (
@@ -112,6 +129,7 @@ class WindowMonitor:
         for area_id in list(self._open_since):
             if area_id not in live:
                 del self._open_since[area_id]
+                self._open_context.pop(area_id, None)
 
     @callback
     def shutdown(self) -> None:

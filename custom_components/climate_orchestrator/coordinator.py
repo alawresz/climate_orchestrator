@@ -28,6 +28,7 @@ from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import STATE_ON, STATE_UNAVAILABLE, STATE_UNKNOWN
 from homeassistant.core import (
     CALLBACK_TYPE,
+    Context,
     Event,
     EventStateChangedData,
     HomeAssistant,
@@ -331,6 +332,37 @@ class SmartClimateCoordinator(DataUpdateCoordinator[SmartClimateData]):
         self._numbers = OriginalNumbers(hass, entry.entry_id)
         # Cached scipy-backed MPC module (see _async_mpc_module).
         self._mpc_module: ModuleType | None = None
+        # Trigger context propagated from the event or service call that kicked
+        # off a refresh through downstream service calls and entity state
+        # updates so Home Assistant's Activity log records the cause.
+        self._pending_context: Context | None = None
+        self._cycle_context: Context | None = None
+
+    @property
+    def cycle_context(self) -> Context | None:
+        """Trigger context for the active refresh cycle, if any."""
+        return self._cycle_context
+
+    async def async_refresh_with_context(self, context: Context | None) -> None:
+        """Run an immediate refresh attributed to ``context``."""
+        self._pending_context = context
+        await self.async_refresh()
+
+    @callback
+    def _request_refresh_with_context(
+        self, context: Context | None, label: str
+    ) -> None:
+        """Queue a debounced refresh attributed to ``context``."""
+        self._pending_context = context
+        self._background(self.async_request_refresh(), label)
+
+    @callback
+    def async_update_listeners(self) -> None:
+        """Notify entity listeners under ``cycle_context``, then clear it."""
+        try:
+            super().async_update_listeners()
+        finally:
+            self._cycle_context = None
 
     async def _async_mpc_module(self) -> ModuleType:
         """Import the scipy-backed MPC module off the event loop.
@@ -570,6 +602,16 @@ class SmartClimateCoordinator(DataUpdateCoordinator[SmartClimateData]):
 
     async def _async_update_data(self) -> SmartClimateData:
         """Resolve sensors and aggregates, keep listeners in sync, and actuate."""
+        self._cycle_context = self._pending_context
+        self._pending_context = None
+        try:
+            return await self._async_run_cycle()
+        except BaseException:
+            self._cycle_context = None
+            raise
+
+    async def _async_run_cycle(self) -> SmartClimateData:
+        """Build the snapshot, keep subscriptions current, and run control."""
         max_age_min = clamped_number_value(
             self.hass, self.entry.entry_id, "sensor_max_age"
         )
@@ -725,12 +767,16 @@ class SmartClimateCoordinator(DataUpdateCoordinator[SmartClimateData]):
     @callback
     def _request_window_recheck(self) -> None:
         """Refresh control when a window's grace delay elapses (WindowMonitor)."""
-        self._background(self.async_request_refresh(), "window recheck refresh")
+        self._request_refresh_with_context(
+            self._windows.recheck_context, "window recheck refresh"
+        )
 
     @callback
     def _request_drain_recheck(self) -> None:
         """Refresh control when the drain grace window elapses (DrainMonitor)."""
-        self._background(self.async_request_refresh(), "drain recheck refresh")
+        self._request_refresh_with_context(
+            self._drain.active_context, "drain recheck refresh"
+        )
 
     @callback
     def _drain_blocking(self, settings: RuntimeSettings) -> bool:
@@ -749,7 +795,9 @@ class SmartClimateCoordinator(DataUpdateCoordinator[SmartClimateData]):
         state = self.hass.states.get(sensor)
         active = state is not None and state.state == STATE_ON
         return self._drain.blocks(
-            active=active, grace_seconds=settings.ac_drain_grace * 60.0
+            active=active,
+            grace_seconds=settings.ac_drain_grace * 60.0,
+            context=self._cycle_context,
         )
 
     @callback
@@ -777,6 +825,7 @@ class SmartClimateCoordinator(DataUpdateCoordinator[SmartClimateData]):
             "set_value",
             {"entity_id": entity_id, "value": value},
             blocking=True,
+            context=self._cycle_context,
         )
 
     def _calibration_writes(
@@ -816,7 +865,7 @@ class SmartClimateCoordinator(DataUpdateCoordinator[SmartClimateData]):
             find_related_number(self.hass, trv_id, VALVE_CLOSING_HINTS),
         )
 
-    async def _restore_unused_numbers(self) -> None:
+    async def _restore_unused_numbers(self, *, context: Context | None = None) -> None:
         """Give back each TRV number that the current mode does not control.
 
         This covers a mode change, a TRV removed from the options, and a restart
@@ -835,7 +884,9 @@ class SmartClimateCoordinator(DataUpdateCoordinator[SmartClimateData]):
             elif mode == CALIBRATION_OFFSET:
                 hints = self._calibration_hints_for(trv_id)
                 keep.add(find_related_number(self.hass, trv_id, hints))
-        await self._numbers.async_restore({n for n in keep if n is not None})
+        await self._numbers.async_restore(
+            {n for n in keep if n is not None}, context=context
+        )
 
     async def _adopt_legacy_numbers(self, data: SmartClimateData) -> None:
         """Choose what to give back where an older release already wrote.
@@ -1050,7 +1101,9 @@ class SmartClimateCoordinator(DataUpdateCoordinator[SmartClimateData]):
         if not await self._numbers.async_take_over(entity_id, number):
             return
         await self._write_number(
-            number, offset_value(self.hass.states.get(number), offset)
+            number,
+            offset_value(self.hass.states.get(number), offset),
+            context=self._cycle_context,
         )
         self._runtime(entity_id).offset_write = OffsetWrite(
             reported=reported, written_at=time.monotonic()
@@ -1358,9 +1411,13 @@ class SmartClimateCoordinator(DataUpdateCoordinator[SmartClimateData]):
         runtime.demand = decision.demand
         if not reading.available:
             # Excluded this cycle, but its latch is preserved.
-            self._supervisor.handle_unavailable(entity_id, runtime)
+            self._supervisor.handle_unavailable(
+                entity_id, runtime, context=self._cycle_context
+            )
             return decision, []
-        if self._supervisor.override_active(entity_id, runtime, decision):
+        if self._supervisor.override_active(
+            entity_id, runtime, decision, context=self._cycle_context
+        ):
             # A human adjusted this device: keep deciding (the hysteresis
             # latch stays current for the handback) but write nothing — no
             # command, no MPC observe/valve, no bias update, no watchdog.
@@ -1399,10 +1456,14 @@ class SmartClimateCoordinator(DataUpdateCoordinator[SmartClimateData]):
         ) != Writes(None, None):
             runtime.commanded_at = time.monotonic()
         self._supervisor.watch_compliance(
-            entity_id, runtime, device_state.hvac_mode, command.hvac_mode.value
+            entity_id,
+            runtime,
+            device_state.hvac_mode,
+            command.hvac_mode.value,
+            context=self._cycle_context,
         )
         writes: list[tuple[str, Coroutine[Any, Any, None]]] = [
-            (entity_id, adapter.apply(command))
+            (entity_id, adapter.apply(command, context=self._cycle_context))
         ]
         if kind is DeviceKind.HEATER:
             writes += [
@@ -1451,7 +1512,7 @@ class SmartClimateCoordinator(DataUpdateCoordinator[SmartClimateData]):
         )
         await self._adopt_legacy_numbers(data)
         if not self._maintenance_running:
-            await self._restore_unused_numbers()
+            await self._restore_unused_numbers(context=self._cycle_context)
         await self._adaptation.refresh_forecast(settings, self.weather_entity)
         dt_min = self._cycle_minutes()
         hvac_mode, base_band = self._desired()
@@ -1488,7 +1549,7 @@ class SmartClimateCoordinator(DataUpdateCoordinator[SmartClimateData]):
         # area's window yet still be suppressed by a window open in another room.
         delay_s = settings.window_open_delay * 60.0
         window_state = {
-            eid: self._windows.suppresses(reading, delay_s)
+            eid: self._windows.suppresses(reading, delay_s, context=self._cycle_context)
             for eid in self.device_ids
             if (reading := data.readings.get(eid)) is not None
         }
@@ -1521,7 +1582,9 @@ class SmartClimateCoordinator(DataUpdateCoordinator[SmartClimateData]):
         self.last_decisions = decisions
         self._record_runtime(decisions)
         await self._apply_writes(writes)
-        self._events.dispatch_cycle(data, window_state, settings, decisions)
+        self._events.dispatch_cycle(
+            data, window_state, settings, decisions, context=self._cycle_context
+        )
         self._stores.maybe_persist()
         self._maybe_auto_maintenance(settings, decisions)
 
@@ -1580,16 +1643,23 @@ class SmartClimateCoordinator(DataUpdateCoordinator[SmartClimateData]):
     def _handle_state_event(self, event: Event[EventStateChangedData]) -> None:
         """Trigger a (debounced) refresh when a tracked entity changes."""
         self._supervisor.detect_override(event, self._devices, self.device_ids)
-        self._background(self.async_request_refresh(), "state-change refresh")
+        self._request_refresh_with_context(event.context, "state-change refresh")
 
     @callback
-    def clear_manual_overrides(self, reason: str) -> None:
+    def clear_manual_overrides(
+        self, reason: str, *, context: Context | None = None
+    ) -> None:
         """End every active override (the user reasserted whole-home intent)."""
-        self._supervisor.clear_overrides(self._devices, reason)
+        self._supervisor.clear_overrides(self._devices, reason, context=context)
 
     # --- Services / maintenance ---------------------------------------------
 
-    async def async_reset_mpc(self, trv_ids: list[str] | None = None) -> None:
+    async def async_reset_mpc(
+        self,
+        trv_ids: list[str] | None = None,
+        *,
+        context: Context | None = None,
+    ) -> None:
         """Forget learned MPC state for some/all TRVs and re-run control."""
         targets = trv_ids or self.trv_ids
         for trv_id in targets:
@@ -1597,9 +1667,16 @@ class SmartClimateCoordinator(DataUpdateCoordinator[SmartClimateData]):
                 runtime.mpc = None
                 runtime.valve = None
         await self._stores.save_mpc_now()
+        self._pending_context = context
         await self.async_request_refresh()
 
-    async def _write_number(self, entity_id: str, value: float) -> None:
+    async def _write_number(
+        self,
+        entity_id: str,
+        value: float,
+        *,
+        context: Context | None = None,
+    ) -> None:
         """Write a number entity unconditionally (no no-op skipping).
 
         Valve maintenance must exercise the full travel even if the number
@@ -1610,6 +1687,7 @@ class SmartClimateCoordinator(DataUpdateCoordinator[SmartClimateData]):
             "set_value",
             {"entity_id": entity_id, "value": value},
             blocking=True,
+            context=context,
         )
 
     async def async_run_valve_maintenance(
@@ -1617,6 +1695,7 @@ class SmartClimateCoordinator(DataUpdateCoordinator[SmartClimateData]):
         trv_ids: list[str] | None = None,
         *,
         dwell: float = VALVE_MAINTENANCE_DWELL_SECONDS,
+        context: Context | None = None,
     ) -> bool:
         """Exercise each TRV's valve fully open then closed, then restore control.
 
@@ -1649,7 +1728,10 @@ class SmartClimateCoordinator(DataUpdateCoordinator[SmartClimateData]):
                 return True
             for opening in (100.0, 0.0):
                 await asyncio.gather(
-                    *(self._write_number(number, opening) for number in taken),
+                    *(
+                        self._write_number(number, opening, context=context)
+                        for number in taken
+                    ),
                     return_exceptions=True,
                 )
                 await asyncio.sleep(dwell)
@@ -1658,9 +1740,10 @@ class SmartClimateCoordinator(DataUpdateCoordinator[SmartClimateData]):
         finally:
             if taken:
                 # In MPC mode this keeps the valves; the next cycle sets them.
-                await self._restore_unused_numbers()
+                await self._restore_unused_numbers(context=context)
             self._maintenance_running = False
             if taken:
+                self._pending_context = context
                 await self.async_request_refresh()
         return True
 

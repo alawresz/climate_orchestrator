@@ -59,7 +59,7 @@ from .util import as_float, to_celsius
 if TYPE_CHECKING:
     from datetime import datetime
 
-    from homeassistant.core import CALLBACK_TYPE, HomeAssistant, State
+    from homeassistant.core import CALLBACK_TYPE, Context, HomeAssistant, State
     from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
     from .coordinator import SmartClimateConfigEntry, SmartClimateCoordinator
@@ -505,9 +505,9 @@ class SmartClimateClimateEntity(SmartClimateBaseEntity, RestoreEntity, ClimateEn
         Interacting with the whole-home entity is the user reasserting
         intent, so any per-device manual-override takeovers end here.
         """
-        self.coordinator.clear_manual_overrides("reasserted")
+        self.coordinator.clear_manual_overrides("reasserted", context=self._context)
         self.async_write_ha_state()
-        await self.coordinator.async_refresh()
+        await self.coordinator.async_refresh_with_context(self._context)
 
     async def async_set_temperature(self, **kwargs: Any) -> None:
         """Set the setpoint(s) and switch to the manual preset.
@@ -551,14 +551,23 @@ class SmartClimateClimateEntity(SmartClimateBaseEntity, RestoreEntity, ClimateEn
             self._fire_boost_event(
                 EVENT_TYPE_BOOST_ENDED,
                 {"reason": "cancelled", "reverted_to": reverted_to},
+                context=self._context,
             )
         self._cancel_boost()
 
     # --- Boost ----------------------------------------------------------------
 
-    def _fire_boost_event(self, event_type: str, data: dict[str, Any]) -> None:
+    def _fire_boost_event(
+        self,
+        event_type: str,
+        data: dict[str, Any],
+        *,
+        context: Context | None = None,
+    ) -> None:
         self.hass.bus.async_fire(
-            EVENT_CLIMATE_ORCHESTRATOR, {"type": event_type, **data}
+            EVENT_CLIMATE_ORCHESTRATOR,
+            {"type": event_type, **data},
+            context=context,
         )
 
     def _start_boost(self) -> None:
@@ -582,6 +591,7 @@ class SmartClimateClimateEntity(SmartClimateBaseEntity, RestoreEntity, ClimateEn
                     "previous_preset": self._boost_previous,
                     "until": self._boost_until.isoformat(),
                 },
+                context=self._context,
             )
 
     def _boost_direction(self) -> str:
@@ -613,6 +623,8 @@ class SmartClimateClimateEntity(SmartClimateBaseEntity, RestoreEntity, ClimateEn
         """Timer callback: the boost ran its course, revert."""
         self._boost_unsub = None
         self._end_boost()
+        self._context = None
+        self._context_set = None
         await self._apply_and_control()
 
     def _end_boost(self) -> None:
@@ -661,15 +673,18 @@ class SmartClimateClimateEntity(SmartClimateBaseEntity, RestoreEntity, ClimateEn
                     service,
                     {ATTR_ENTITY_ID: state.entity_id, key: value},
                     blocking=True,
+                    context=self._context,
                 )
 
     async def async_reset_mpc_learning(self, trvs: list[str] | None = None) -> None:
         """Service: forget the learned MPC model for some/all TRVs."""
-        await self.coordinator.async_reset_mpc(trvs)
+        await self.coordinator.async_reset_mpc(trvs, context=self._context)
 
     async def async_run_valve_maintenance(self, trvs: list[str] | None = None) -> None:
         """Service: exercise some/all TRV valves (full open then closed)."""
-        if not await self.coordinator.async_run_valve_maintenance(trvs):
+        if not await self.coordinator.async_run_valve_maintenance(
+            trvs, context=self._context
+        ):
             raise ServiceValidationError(
                 translation_domain=DOMAIN,
                 translation_key="no_maintenance_valves",

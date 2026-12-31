@@ -15,6 +15,8 @@ from ..util import finite_floats, float_state
 if TYPE_CHECKING:
     from collections.abc import Collection, Iterable, Mapping
 
+    from homeassistant.core import Context
+
 _LOGGER = logging.getLogger(__name__)
 
 _STORE_VERSION = 1
@@ -79,7 +81,12 @@ class OriginalNumbers:
         await self._async_save()
         return True
 
-    async def async_restore(self, keep: Collection[str] = ()) -> list[str]:
+    async def async_restore(
+        self,
+        keep: Collection[str] = (),
+        *,
+        context: Context | None = None,
+    ) -> list[str]:
         """Give back every number except ``keep``; return the ones that remain.
 
         Home Assistant silently drops a write to an unavailable entity, so those
@@ -93,7 +100,9 @@ class OriginalNumbers:
             if key in kept:
                 continue
             number = er.async_resolve_entity_id(registry, key)
-            if number is not None and not await self._async_write(number, value):
+            if number is not None and not await self._async_write(
+                number, value, context=context
+            ):
                 remaining.append(number)
                 continue
             self._values.pop(key, None)
@@ -105,7 +114,9 @@ class OriginalNumbers:
         """Delete the store."""
         await self._store.async_remove()
 
-    async def _async_write(self, number: str, value: float) -> bool:
+    async def _async_write(
+        self, number: str, value: float, *, context: Context | None = None
+    ) -> bool:
         # Do not skip an equal value: a sleepy TRV reports late, so its state can
         # still show the value from before our last write.
         if float_state(self._hass, number) is None:
@@ -116,6 +127,7 @@ class OriginalNumbers:
                 "set_value",
                 {"entity_id": number, "value": value},
                 blocking=True,
+                context=context,
             )
         except Exception:
             _LOGGER.debug(

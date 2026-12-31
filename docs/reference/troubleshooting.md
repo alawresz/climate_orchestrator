@@ -16,6 +16,19 @@ The whole-home **Status** diagnostic sensor is the first place to look:
     See [Services & automations](../guides/services-automations.md) for a ready-made
     automation that notifies you when the status turns `degraded`.
 
+## Activity log
+
+To trace *why* a TRV or AC started, stopped, or paused, open the **Activity**
+card on the Climate Orchestrator device page (or on the managed TRV/AC itself)
+and click an entry (such as *{device} action* or *HVAC action reason*). **What
+happened** shows the originating user, automation, or sensor — including room
+temperature changes and window or condensate-drain pauses after their grace
+delay.
+
+Changes driven by a periodic keepalive tick or a boost timer expiring have no
+external trigger, so Home Assistant records no cause for them; check *HVAC
+action reason* or enable debug logging below if you need more detail.
+
 ## Repairs
 
 A notice is raised (and auto-cleared) for silent misconfigurations:

@@ -19,7 +19,7 @@ from homeassistant.helpers.event import async_call_later
 if TYPE_CHECKING:
     from collections.abc import Callable
 
-    from homeassistant.core import CALLBACK_TYPE, HomeAssistant
+    from homeassistant.core import CALLBACK_TYPE, Context, HomeAssistant
 
 
 class DrainMonitor:
@@ -32,10 +32,22 @@ class DrainMonitor:
         self._hass = hass
         self._request_recheck = request_recheck
         self._active_since: float | None = None
+        self._active_context: Context | None = None
         self._recheck_unsub: CALLBACK_TYPE | None = None
 
+    @property
+    def active_context(self) -> Context | None:
+        """Trigger context captured when the drain sensor first tripped."""
+        return self._active_context
+
     @callback
-    def blocks(self, active: bool, grace_seconds: float) -> bool:
+    def blocks(
+        self,
+        active: bool,
+        grace_seconds: float,
+        *,
+        context: Context | None = None,
+    ) -> bool:
         """Whether the AC should be held off: active beyond the grace window.
 
         Tracks when the drain sensor first went active and reports a block once
@@ -46,12 +58,14 @@ class DrainMonitor:
         """
         if not active:
             self._active_since = None
+            self._active_context = None
             self._cancel()
             return False
 
         now = time.monotonic()
         if self._active_since is None:
             self._active_since = now
+            self._active_context = context
         elapsed = now - self._active_since
         if elapsed >= grace_seconds:
             return True

@@ -39,7 +39,13 @@ from .settings import clamped_number_value
 if TYPE_CHECKING:
     from collections.abc import Iterable
 
-    from homeassistant.core import Event, EventStateChangedData, HomeAssistant, State
+    from homeassistant.core import (
+        Context,
+        Event,
+        EventStateChangedData,
+        HomeAssistant,
+        State,
+    )
 
     from .control.engine import DeviceDecision
     from .coordinator import DeviceRuntime
@@ -61,7 +67,13 @@ class DeviceSupervisor:
 
     @callback
     def watch_compliance(
-        self, entity_id: str, runtime: DeviceRuntime, mode: str | None, desired: str
+        self,
+        entity_id: str,
+        runtime: DeviceRuntime,
+        mode: str | None,
+        desired: str,
+        *,
+        context: Context | None = None,
     ) -> None:
         """Watchdog: flag a device whose service calls succeed but do nothing.
 
@@ -74,7 +86,7 @@ class DeviceSupervisor:
         the control-failure repair's job.
         """
         if mode == desired or runtime.command_failing:
-            self.reset_watchdog(entity_id, runtime)
+            self.reset_watchdog(entity_id, runtime, context=context)
             return
         now = time.monotonic()
         if runtime.ignored_mode != desired or runtime.ignored_since is None:
@@ -82,15 +94,23 @@ class DeviceSupervisor:
             runtime.ignored_since = now
         active = now - runtime.ignored_since >= COMMAND_IGNORED_SECONDS
         command_ignored_issue(self._hass, entity_id, active=active)
-        self._set_ignoring(entity_id, runtime, active=active, mode=desired)
+        self._set_ignoring(
+            entity_id, runtime, active=active, mode=desired, context=context
+        )
 
     @callback
-    def reset_watchdog(self, entity_id: str, runtime: DeviceRuntime) -> None:
+    def reset_watchdog(
+        self,
+        entity_id: str,
+        runtime: DeviceRuntime,
+        *,
+        context: Context | None = None,
+    ) -> None:
         """Drop any non-compliance streak (converged, overridden, offline)."""
         runtime.ignored_mode = None
         runtime.ignored_since = None
         command_ignored_issue(self._hass, entity_id, active=False)
-        self._set_ignoring(entity_id, runtime, active=False)
+        self._set_ignoring(entity_id, runtime, active=False, context=context)
 
     @callback
     def _set_ignoring(
@@ -100,6 +120,7 @@ class DeviceSupervisor:
         *,
         active: bool,
         mode: str | None = None,
+        context: Context | None = None,
     ) -> None:
         """Latch the watchdog verdict and fire a bus event on each edge."""
         if active == runtime.ignoring:
@@ -109,9 +130,14 @@ class DeviceSupervisor:
             self._events.fire(
                 EVENT_TYPE_IGNORING_STARTED,
                 {"entity_id": entity_id, "commanded_mode": mode},
+                context=context,
             )
         else:
-            self._events.fire(EVENT_TYPE_IGNORING_ENDED, {"entity_id": entity_id})
+            self._events.fire(
+                EVENT_TYPE_IGNORING_ENDED,
+                {"entity_id": entity_id},
+                context=context,
+            )
 
     # --- Manual-override takeover -----------------------------------------------
 
@@ -169,17 +195,24 @@ class DeviceSupervisor:
             return target is None or abs(target - command.target_temp) < step
 
         if _matches(old) and not _matches(new):
-            self._start_override(entity_id, runtime, duration_min)
+            self._start_override(
+                entity_id, runtime, duration_min, context=event.context
+            )
 
     @callback
     def _start_override(
-        self, entity_id: str, runtime: DeviceRuntime, duration_min: float
+        self,
+        entity_id: str,
+        runtime: DeviceRuntime,
+        duration_min: float,
+        *,
+        context: Context | None = None,
     ) -> None:
         """Stop driving a device the user just adjusted, for the set duration."""
         runtime.override_until = time.monotonic() + duration_min * 60.0
         # The device will now intentionally diverge from our last command —
         # that must not look like non-compliance when the override ends.
-        self.reset_watchdog(entity_id, runtime)
+        self.reset_watchdog(entity_id, runtime, context=context)
         _LOGGER.info(
             "climate_orchestrator: manual change detected on %s; "
             "standing back for %.0f min",
@@ -189,26 +222,47 @@ class DeviceSupervisor:
         self._events.fire(
             EVENT_TYPE_OVERRIDE_STARTED,
             {"entity_id": entity_id, "duration_minutes": duration_min},
+            context=context,
         )
 
     @callback
-    def end_override(self, entity_id: str, runtime: DeviceRuntime, reason: str) -> None:
+    def end_override(
+        self,
+        entity_id: str,
+        runtime: DeviceRuntime,
+        reason: str,
+        *,
+        context: Context | None = None,
+    ) -> None:
         """Resume driving a device (next cycle reconciles it to the band)."""
         runtime.override_until = None
         self._events.fire(
-            EVENT_TYPE_OVERRIDE_ENDED, {"entity_id": entity_id, "reason": reason}
+            EVENT_TYPE_OVERRIDE_ENDED,
+            {"entity_id": entity_id, "reason": reason},
+            context=context,
         )
 
     @callback
-    def clear_overrides(self, devices: dict[str, DeviceRuntime], reason: str) -> None:
+    def clear_overrides(
+        self,
+        devices: dict[str, DeviceRuntime],
+        reason: str,
+        *,
+        context: Context | None = None,
+    ) -> None:
         """End every active override (the user reasserted whole-home intent)."""
         for entity_id, runtime in devices.items():
             if runtime.override_until is not None:
-                self.end_override(entity_id, runtime, reason)
+                self.end_override(entity_id, runtime, reason, context=context)
 
     @callback
     def override_active(
-        self, entity_id: str, runtime: DeviceRuntime, decision: DeviceDecision
+        self,
+        entity_id: str,
+        runtime: DeviceRuntime,
+        decision: DeviceDecision,
+        *,
+        context: Context | None = None,
     ) -> bool:
         """Whether the device's override still holds this cycle.
 
@@ -219,21 +273,27 @@ class DeviceSupervisor:
         if runtime.override_until is None:
             return False
         if decision.reason == "frost_protection":
-            self.end_override(entity_id, runtime, "frost_protection")
+            self.end_override(entity_id, runtime, "frost_protection", context=context)
             return False
         if time.monotonic() >= runtime.override_until:
-            self.end_override(entity_id, runtime, "expired")
+            self.end_override(entity_id, runtime, "expired", context=context)
             return False
         return True
 
     @callback
-    def handle_unavailable(self, entity_id: str, runtime: DeviceRuntime) -> None:
+    def handle_unavailable(
+        self,
+        entity_id: str,
+        runtime: DeviceRuntime,
+        *,
+        context: Context | None = None,
+    ) -> None:
         """Reset supervision for an offline device.
 
         An offline device can't comply with anything (so a watchdog streak
         would be misreported unavailability) and a manual override on a
         device that vanished is moot.
         """
-        self.reset_watchdog(entity_id, runtime)
+        self.reset_watchdog(entity_id, runtime, context=context)
         if runtime.override_until is not None:
-            self.end_override(entity_id, runtime, "unavailable")
+            self.end_override(entity_id, runtime, "unavailable", context=context)

@@ -130,6 +130,13 @@ instead it gets two tunables (when selected):
 | Home average source              | Where the home averages come from: `computed` (managed areas' mean), `external` (your override sensors), `fallback` (override configured but unusable — computed mean standing in), or `mixed`; per-reading detail and the configured sensors in its attributes.                                           |
 | HVAC action reason               | Plain-language headline of why the home is heating/cooling/idle/paused (e.g. `Heating`, `Frost protection`, `Paused — window open`, `Paused — manual override`, `Paused — AC condensate tank full`), with a per-device breakdown in its attributes.                                                        |
 
+State changes on the orchestrator's entities (and the downstream commands sent
+to managed TRVs/ACs) carry the triggering Home Assistant context, so the
+**Activity** details panel attributes each change to the user, automation, or
+sensor that caused it (including window and drain pauses after their grace
+delay). Periodic keepalive ticks and boost timer expiries have no external
+trigger and leave the cause blank.
+
 ## Binary sensors
 
 | Binary sensor           | Description                                                                            |
