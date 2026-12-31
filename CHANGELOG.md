@@ -2,6 +2,19 @@
 
 <!-- version list -->
 
+## v0.38.0 (2026-12-31)
+
+### Chores
+
+- Move to pytest-homeassistant and pin CI actions
+  ([`0a5a1e4`](https://github.com/alawresz/climate_orchestrator/commit/0a5a1e41b0d191a50d418b0c8cf66459d4701c55))
+
+### Features
+
+- Raise the minimum Home Assistant version to 2026.11
+  ([`a09bb98`](https://github.com/alawresz/climate_orchestrator/commit/a09bb98f99351c9eb891117bee48484b5c5cb2a3))
+
+
 ## v0.37.0 (2026-12-31)
 
 ### Bug Fixes
