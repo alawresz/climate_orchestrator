@@ -1113,7 +1113,7 @@ async def test_maintenance_on_several_rooms_exercises_each_valve_once(
         for area in (living_area, kitchen)
     ]
     with patch(
-        "custom_components.climate_orchestrator.coordinator.asyncio.sleep",
+        "custom_components.climate_orchestrator.maintenance.asyncio.sleep",
         new=AsyncMock(),
     ):
         # The master covers both rooms again, and must not add a second run.
@@ -1415,8 +1415,8 @@ async def test_mute_and_boost_survive_a_reload_while_unavailable(
     assert await hass.config_entries.async_reload(cid)
     await hass.async_block_till_done()
     coordinator: SmartClimateCoordinator = entry.runtime_data
-    assert not coordinator.is_area_enabled(kitchen)
-    assert coordinator.area_boost_direction(living_area) == "heat"
+    assert not coordinator.areas.is_area_enabled(kitchen)
+    assert coordinator.areas.area_boost_direction(living_area) == "heat"
 
 
 @pytest.mark.parametrize(

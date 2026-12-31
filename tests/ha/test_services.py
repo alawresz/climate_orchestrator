@@ -29,7 +29,7 @@ from tests.ha.helpers import (
 )
 
 VALVE_NUMBER = "number.trv_1_valve_opening_degree"
-_NO_SLEEP = "custom_components.climate_orchestrator.coordinator.asyncio.sleep"
+_NO_SLEEP = "custom_components.climate_orchestrator.maintenance.asyncio.sleep"
 
 
 async def test_valve_maintenance_cycles_the_valve(
@@ -41,7 +41,7 @@ async def test_valve_maintenance_cycles_the_valve(
     )
     set_value = async_mock_service(hass, "number", "set_value")
 
-    await coordinator.async_run_valve_maintenance(dwell=0)
+    await coordinator.maintenance.async_run(dwell=0)
     await hass.async_block_till_done()
 
     written = [
@@ -65,7 +65,7 @@ async def test_valve_maintenance_restores_the_opening_without_mpc(
     await select_calibration_mode(hass, config_entry.entry_id, mode)
     set_value = async_mock_service(hass, "number", "set_value")
 
-    await coordinator.async_run_valve_maintenance(dwell=0)
+    await coordinator.maintenance.async_run(dwell=0)
     await hass.async_block_till_done()
 
     assert [
@@ -237,7 +237,7 @@ async def test_overlapping_maintenance_triggers_do_not_stack(
 
     set_maintenance_running(coordinator, value=True)
     try:
-        assert await coordinator.async_run_valve_maintenance(dwell=0) is True
+        assert await coordinator.maintenance.async_run(dwell=0) is True
     finally:
         set_maintenance_running(coordinator, value=False)
 

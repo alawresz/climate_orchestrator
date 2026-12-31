@@ -42,6 +42,12 @@ decision logic is in modules that can be tested without Home Assistant: the `con
 package, the `sensing/` snapshot and one `MpcController` per TRV. All device I/O goes
 through `ClimateAdapter`.
 
+The coordinator keeps the cycle, the subscriptions and the context. Three classes do the
+other work, and entities reach them through the coordinator: `coordinator.areas` (room state
+and bands), `coordinator.calibration` (all writes to TRV numbers) and
+`coordinator.maintenance` (valve exercise). While `maintenance.running` is true, the cycle
+must not restore TRV numbers, because that moves a valve during its exercise.
+
 **Triggers.** A cycle runs when a tracked sensor or a managed device changes, when a
 target, preset, mode or setting changes, and every 60 s (`UPDATE_INTERVAL_SECONDS`).
 
@@ -86,6 +92,10 @@ climate_orchestrator/
 │       ├── config_flow.py         # config + options flow (TRVs/ACs, outdoor sensor, weather entity, hints)
 │       ├── brand/                 # in-integration icon.png/icon@2x.png (HA >= 2026.3 local brands)
 │       ├── coordinator.py         # SmartClimateCoordinator: snapshot + control cycle + persistence
+│       ├── runtime.py             # DeviceRuntime, AreaControlState, CycleContext
+│       ├── areas.py               # AreaControl: room mute/boost, membership, master + room bands
+│       ├── calibration.py         # TrvCalibrator: MPC valve + offset writes, number restore
+│       ├── maintenance.py         # ValveMaintenance: valve exercise queue + schedule
 │       ├── events.py              # EventBridge: edge-triggered bus events + bell notifications
 │       ├── supervision.py         # DeviceSupervisor: command-ignored watchdog + manual-override takeover
 │       ├── repairs.py             # repair-issue helpers (raise/clear Repairs notices)

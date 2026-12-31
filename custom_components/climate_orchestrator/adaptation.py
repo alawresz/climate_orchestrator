@@ -90,7 +90,7 @@ class WeatherAdaptation:
         onset bias), the cool setpoint drifts up by a smooth, saturating
         amount capped at ``max_shift``. The heat edge is never touched, so a
         device is never made to work harder than the user's preset. The
-        preview is always computed; ``coordinator.relaxed`` applies the shift.
+        preview is always computed; ``coordinator.areas.relaxed`` applies the shift.
         """
         self._rmot = running_mean_update(
             self._rmot, outdoor, dt_seconds=dt_min * 60.0, tau_seconds=RMOT_TAU_SECONDS

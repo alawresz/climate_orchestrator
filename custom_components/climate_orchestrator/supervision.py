@@ -48,8 +48,8 @@ if TYPE_CHECKING:
     )
 
     from .control.engine import DeviceDecision
-    from .coordinator import DeviceRuntime
     from .events import EventBridge
+    from .runtime import DeviceRuntime
 
 _LOGGER = logging.getLogger(__name__)
 

@@ -91,9 +91,9 @@ async def async_setup_entry(
     if coordinator.expose_area_climates:
         entities.extend(
             SmartClimateAreaClimateEntity(
-                coordinator, area_id, coordinator.area_name(area_id)
+                coordinator, area_id, coordinator.areas.area_name(area_id)
             )
-            for area_id in coordinator.managed_area_ids()
+            for area_id in coordinator.areas.managed_area_ids()
         )
     async_add_entities(entities)
 
@@ -463,7 +463,7 @@ class _OrchestratedClimateEntity(SmartClimateBaseEntity, RestoreEntity, ClimateE
     async def async_run_valve_maintenance(self, trvs: list[str] | None = None) -> None:
         """Service: exercise in-scope (or named) TRV valves."""
         targets = trvs or self._trv_ids()
-        if not await self.coordinator.async_run_valve_maintenance(
+        if not await self.coordinator.maintenance.async_run(
             targets, context=self._context
         ):
             raise ServiceValidationError(
@@ -533,7 +533,7 @@ class SmartClimateClimateEntity(_OrchestratedClimateEntity):
     async def async_added_to_hass(self) -> None:
         """Restore the mode, preset, and manual band across restarts."""
         await super().async_added_to_hass()
-        self._unsub_master = self.coordinator.register_master_reader(
+        self._unsub_master = self.coordinator.areas.register_master_reader(
             self._master_state_snapshot
         )
         if (extra := await self.async_get_last_extra_data()) is not None:
@@ -675,7 +675,7 @@ class SmartClimateClimateEntity(_OrchestratedClimateEntity):
         heat, cool = self._base_band_edges()
         if self._attr_preset_mode == PRESET_BOOST and self._boost_demand == "cool":
             return heat, cool
-        band = self.coordinator.relaxed(Band(heat_edge=heat, cool_edge=cool))
+        band = self.coordinator.areas.relaxed(Band(heat_edge=heat, cool_edge=cool))
         return band.heat_edge, band.cool_edge
 
     @property
@@ -723,7 +723,7 @@ class SmartClimateClimateEntity(_OrchestratedClimateEntity):
             attrs["boost_until"] = self._boost_until.isoformat()
             attrs["boost_previous_preset"] = self._boost_previous
             attrs["boost_direction"] = self._boost_demand
-            # A room boost starts from this band (coordinator.area_band).
+            # A room boost starts from this band (coordinator.areas.area_band).
             low, high = self._unboosted_band_edges()
             attrs["unboosted_target_temp_low"] = low
             attrs["unboosted_target_temp_high"] = high
@@ -785,7 +785,7 @@ class SmartClimateClimateEntity(_OrchestratedClimateEntity):
     def _start_boost(self) -> None:
         if self._attr_preset_mode != PRESET_BOOST:
             self._boost_previous = self._attr_preset_mode
-        self.coordinator.rejoin_home_boost()
+        self.coordinator.areas.rejoin_home_boost()
         self._start_boost_common()
 
     def _boost_previous_for_event(self) -> str | None:
@@ -834,10 +834,10 @@ class SmartClimateAreaClimateEntity(_OrchestratedClimateEntity):
         self._attr_preset_mode = PRESET_FOLLOW_MASTER if self._boost_enabled else None
 
     def _trv_ids(self) -> list[str]:
-        return self.coordinator.area_trv_ids(self._area_id)
+        return self.coordinator.areas.area_trv_ids(self._area_id)
 
     def _ac_ids(self) -> list[str]:
-        return self.coordinator.area_ac_ids(self._area_id)
+        return self.coordinator.areas.area_ac_ids(self._area_id)
 
     def _boost_event_scope(self) -> dict[str, Any]:
         return {"area_id": self._area_id}
@@ -847,7 +847,7 @@ class SmartClimateAreaClimateEntity(_OrchestratedClimateEntity):
         """Report OFF if the master is off or this room is muted."""
         if (
             not self._room_enabled
-            or self.coordinator.master_hvac_mode() == HVACMode.OFF
+            or self.coordinator.areas.master_hvac_mode() == HVACMode.OFF
         ):
             return HVACMode.OFF
         return self._on_mode
@@ -869,7 +869,9 @@ class SmartClimateAreaClimateEntity(_OrchestratedClimateEntity):
                 "room_enabled": self._room_enabled,
                 "boost_until": self._boost_until and self._boost_until.isoformat(),
                 "boost_direction": self._boost_demand,
-                "left_home_boost": self.coordinator.has_left_home_boost(self._area_id),
+                "left_home_boost": self.coordinator.areas.has_left_home_boost(
+                    self._area_id
+                ),
             }
         )
 
@@ -881,8 +883,10 @@ class SmartClimateAreaClimateEntity(_OrchestratedClimateEntity):
             return
         last = extra.as_dict()
         self._room_enabled = last.get("room_enabled") is not False
-        self.coordinator.set_area_enabled(self._area_id, enabled=self._room_enabled)
-        self.coordinator.set_left_home_boost(
+        self.coordinator.areas.set_area_enabled(
+            self._area_id, enabled=self._room_enabled
+        )
+        self.coordinator.areas.set_left_home_boost(
             self._area_id, left=last.get("left_home_boost") is True
         )
         if self._boost_enabled and last.get("boost_until") is not None:
@@ -894,16 +898,16 @@ class SmartClimateAreaClimateEntity(_OrchestratedClimateEntity):
         if remaining > 0.0 and until is not None:
             self._attr_preset_mode = PRESET_BOOST
             self._boost_until = until
-            self.coordinator.set_area_boost(self._area_id, self._boost_demand)
+            self.coordinator.areas.set_area_boost(self._area_id, self._boost_demand)
             self._schedule_boost_end(remaining)
         else:
             self._end_boost()
 
     async def async_will_remove_from_hass(self) -> None:
         """Cancel any room boost timer and clear coordinator area state."""
-        self.coordinator.set_area_boost(self._area_id, None)
-        self.coordinator.set_area_enabled(self._area_id, enabled=True)
-        self.coordinator.set_left_home_boost(self._area_id, left=False)
+        self.coordinator.areas.set_area_boost(self._area_id, None)
+        self.coordinator.areas.set_area_enabled(self._area_id, enabled=True)
+        self.coordinator.areas.set_left_home_boost(self._area_id, left=False)
         await super().async_will_remove_from_hass()
 
     def _offset(self) -> float:
@@ -916,7 +920,7 @@ class SmartClimateAreaClimateEntity(_OrchestratedClimateEntity):
 
     def _display_band_edges(self) -> tuple[float, float]:
         """Projected room edges: the band of this area + its offset."""
-        band = self.coordinator.area_band(self._area_id)
+        band = self.coordinator.areas.area_band(self._area_id)
         # The engine does not apply the offset to the home average.
         if self._has_own_reading:
             band = band.shifted(self._offset())
@@ -943,7 +947,7 @@ class SmartClimateAreaClimateEntity(_OrchestratedClimateEntity):
     def _area_reading(self) -> tuple[float | None, float | None, str]:
         """Return ``(dry_bulb, humidity, source)`` for this area."""
         data = self.coordinator.data
-        for eid in self.coordinator.area_device_ids(self._area_id):
+        for eid in self.coordinator.areas.area_device_ids(self._area_id):
             reading = data.readings.get(eid)
             if reading is not None and reading.area_temperature is not None:
                 return reading.area_temperature, reading.area_humidity, "area"
@@ -957,7 +961,7 @@ class SmartClimateAreaClimateEntity(_OrchestratedClimateEntity):
         if not super().available:
             return False
         data = self.coordinator.data
-        area_devices = set(self.coordinator.area_device_ids(self._area_id))
+        area_devices = set(self.coordinator.areas.area_device_ids(self._area_id))
         if area_devices & data.available_devices:
             return True
         temp, _, _ = self._area_reading()
@@ -988,7 +992,7 @@ class SmartClimateAreaClimateEntity(_OrchestratedClimateEntity):
     @property
     def hvac_action(self) -> HVACAction:
         """Aggregate action over this area's managed devices only."""
-        area_devices = set(self.coordinator.area_device_ids(self._area_id))
+        area_devices = set(self.coordinator.areas.area_device_ids(self._area_id))
         decisions = [
             d
             for eid, d in self.coordinator.last_decisions.items()
@@ -1012,7 +1016,7 @@ class SmartClimateAreaClimateEntity(_OrchestratedClimateEntity):
         attrs: dict[str, Any] = {
             "area_id": self._area_id,
             "band_offset": self._offset(),
-            "master_preset": self.coordinator.master_preset(),
+            "master_preset": self.coordinator.areas.master_preset(),
             "room_enabled": self._room_enabled,
             "action_reason": self.coordinator.area_action_reason(self._area_id),
             "temperature_source": source,
@@ -1041,7 +1045,7 @@ class SmartClimateAreaClimateEntity(_OrchestratedClimateEntity):
                 translation_placeholders={"area": self._area_name},
             )
         hvac_mode = self._requested_mode(kwargs)
-        reference = self.coordinator.area_reference_band()
+        reference = self.coordinator.areas.area_reference_band()
         disp_low, disp_high = self._display_band_edges()
         if self._dual:
             low = kwargs.get(ATTR_TARGET_TEMP_LOW)
@@ -1072,7 +1076,7 @@ class SmartClimateAreaClimateEntity(_OrchestratedClimateEntity):
                 limit=AREA_BAND_OFFSET_LIMIT,
                 step=TARGET_TEMP_STEP,
             )
-        if not self.coordinator.set_area_offset(
+        if not self.coordinator.areas.set_area_offset(
             self._area_id, new_offset, context=self._context
         ):
             raise ServiceValidationError(
@@ -1081,8 +1085,8 @@ class SmartClimateAreaClimateEntity(_OrchestratedClimateEntity):
                 translation_placeholders={"area": self._area_name},
             )
         self._cancel_boost_with_event(reverted_to=PRESET_FOLLOW_MASTER)
-        if self.coordinator.master_preset() == PRESET_BOOST:
-            self.coordinator.set_left_home_boost(self._area_id, left=True)
+        if self.coordinator.areas.master_preset() == PRESET_BOOST:
+            self.coordinator.areas.set_left_home_boost(self._area_id, left=True)
         if hvac_mode is None:
             await self._apply_and_control()
         else:
@@ -1091,7 +1095,9 @@ class SmartClimateAreaClimateEntity(_OrchestratedClimateEntity):
     async def async_set_hvac_mode(self, hvac_mode: HVACMode) -> None:
         """Mute this room (OFF) or resume following the master."""
         self._room_enabled = hvac_mode != HVACMode.OFF
-        self.coordinator.set_area_enabled(self._area_id, enabled=self._room_enabled)
+        self.coordinator.areas.set_area_enabled(
+            self._area_id, enabled=self._room_enabled
+        )
         if not self._room_enabled:
             self._cancel_boost_with_event(reverted_to=PRESET_FOLLOW_MASTER)
         await self._apply_and_control()
@@ -1100,7 +1106,7 @@ class SmartClimateAreaClimateEntity(_OrchestratedClimateEntity):
         # One call for the home and its rooms runs them in parallel. Let the
         # master write its new state before this check.
         await asyncio.sleep(0)
-        if self.coordinator.master_hvac_mode() == HVACMode.OFF:
+        if self.coordinator.areas.master_hvac_mode() == HVACMode.OFF:
             raise ServiceValidationError(
                 translation_domain=DOMAIN,
                 translation_key="master_is_off",
@@ -1121,7 +1127,7 @@ class SmartClimateAreaClimateEntity(_OrchestratedClimateEntity):
         return PRESET_FOLLOW_MASTER if self._boost_enabled else None
 
     def _on_boost_direction_change(self, direction: str | None) -> None:
-        self.coordinator.set_area_boost(self._area_id, direction)
+        self.coordinator.areas.set_area_boost(self._area_id, direction)
 
 
 # HA before 2026.12 reads the unprefixed names. Newer HA deprecates them and stops

@@ -67,9 +67,9 @@ async def async_setup_entry(
     ]
     entities.extend(
         SmartClimateAreaOffsetNumber(
-            coordinator, area_id, coordinator.area_name(area_id)
+            coordinator, area_id, coordinator.areas.area_name(area_id)
         )
-        for area_id in coordinator.managed_area_ids()
+        for area_id in coordinator.areas.managed_area_ids()
     )
     async_add_entities(entities)
 
@@ -170,7 +170,7 @@ class SmartClimateAreaOffsetNumber(_RestoredSettingNumber):
     async def async_added_to_hass(self) -> None:
         """Restore the offset and register the live writer with the coordinator."""
         await super().async_added_to_hass()
-        self._unsub_writer = self._coordinator.register_area_offset_writer(
+        self._unsub_writer = self._coordinator.areas.register_area_offset_writer(
             self._area_id, self._write_offset_from_climate
         )
 

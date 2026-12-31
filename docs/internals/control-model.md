@@ -70,7 +70,7 @@ Notes on `control/hysteresis.py`:
   home average keeps the AC on in a room that is already cool.
 - With the `home_average_trigger` switch off, only `x_local` counts.
 - The demand state of each device stays in the coordinator between cycles. All data of
-  one device is in one `DeviceRuntime` object (`coordinator.py`): demand, last command,
+  one device is in one `DeviceRuntime` object (`runtime.py`): demand, last command,
   AC throttle, MPC controller, last valve position, bias integral and runtime samples.
 
 ### Per-area band offset and room climate projection
@@ -222,7 +222,7 @@ cool boost.
 
 The room entities use the same `control.numeric.push_band_edge` function and timer for one
 area (`follow_master` / `boost`). A room boost does not change the stored `band_offset`.
-Three rules apply. `coordinator.area_band` gives the band of a room to its card and to the
+Three rules apply. `coordinator.areas.area_band` gives the band of a room to its card and to the
 engine, so that both use the same values:
 
 - The room boost starts from the band without a boost of the master, which the master

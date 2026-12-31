@@ -29,10 +29,8 @@ from custom_components.climate_orchestrator.const import (
     OFFSET_MIN_INTERVAL_SECONDS,
     STARTUP_GRACE_SECONDS,
 )
-from custom_components.climate_orchestrator.coordinator import (
-    DeviceRuntime,
-    SmartClimateCoordinator,
-)
+from custom_components.climate_orchestrator.coordinator import SmartClimateCoordinator
+from custom_components.climate_orchestrator.runtime import DeviceRuntime
 from tests.conftest import AC_ENTITY, TRV_ENTITY
 
 # Canonical capability attributes for the fake devices (shared across suites).
@@ -173,7 +171,7 @@ async def refresh(hass: HomeAssistant, entry: MockConfigEntry) -> None:
 
 def runtime(coordinator: SmartClimateCoordinator, entity_id: str) -> DeviceRuntime:
     """The device's mutable runtime state (read or seed fields directly)."""
-    return coordinator._runtime(entity_id)
+    return coordinator.device_runtime(entity_id)
 
 
 def has_runtime(coordinator: SmartClimateCoordinator, entity_id: str) -> bool:
@@ -223,28 +221,28 @@ def expire_offset_interval(coordinator: SmartClimateCoordinator, trv_id: str) ->
 
 def maintenance_clock(coordinator: SmartClimateCoordinator) -> float | None:
     """Wall-clock epoch of the last valve maintenance run (None = never)."""
-    return coordinator.last_maintenance
+    return coordinator.maintenance.last_run
 
 
 def set_maintenance_clock(
     coordinator: SmartClimateCoordinator, when: float | None
 ) -> None:
     """Set the last-maintenance epoch (e.g. far in the past = overdue)."""
-    coordinator._last_maintenance = when
+    coordinator.maintenance.last_run = when
 
 
 def set_maintenance_running(
     coordinator: SmartClimateCoordinator, *, value: bool
 ) -> None:
     """Mark a valve-maintenance run as in flight (re-entrancy tests)."""
-    coordinator._maintenance_running = value
+    coordinator.maintenance._running = value
 
 
 def evaluate_mpc_fit(
     coordinator: SmartClimateCoordinator, entity_id: str, controller: Any
 ) -> None:
     """Run the poor-fit repair evaluation for a device's MPC controller."""
-    coordinator._evaluate_mpc_fit(entity_id, controller)
+    coordinator.calibration._evaluate_mpc_fit(entity_id, controller)
 
 
 def rmot(coordinator: SmartClimateCoordinator) -> float | None:
@@ -308,4 +306,4 @@ def spawn_background(
     coordinator: SmartClimateCoordinator, coro: Any, name: str
 ) -> None:
     """Schedule a coroutine the way the coordinator does (entry-tracked)."""
-    coordinator._background(coro, name)
+    coordinator.background(coro, name)

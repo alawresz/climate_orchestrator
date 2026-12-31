@@ -508,7 +508,7 @@ async def test_fan_forwarding_and_maintenance_services_propagate_context(
     number_calls = async_mock_service(hass, "number", "set_value")
     maint_ctx = Context(user_id=hass_admin_user.id)
     with patch(
-        "custom_components.climate_orchestrator.coordinator.asyncio.sleep",
+        "custom_components.climate_orchestrator.maintenance.asyncio.sleep",
         new=AsyncMock(),
     ):
         await hass.services.async_call(

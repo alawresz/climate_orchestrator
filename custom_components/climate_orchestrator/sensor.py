@@ -361,7 +361,7 @@ class SmartClimateMpcSensor(SmartClimateBaseEntity, SensorEntity):
         if coordinator.expose_area_climates and (
             area_id := resolve_area_id(coordinator.hass, trv_id)
         ):
-            area_name = coordinator.area_name(area_id)
+            area_name = coordinator.areas.area_name(area_id)
             self._attr_device_info = area_device_info(
                 coordinator.entry.entry_id,
                 area_id,
@@ -422,7 +422,7 @@ class SmartClimateDeviceSensor(SmartClimateBaseEntity, SensorEntity):
         if coordinator.expose_area_climates and (
             area_id := resolve_area_id(coordinator.hass, entity_id)
         ):
-            area_name = coordinator.area_name(area_id)
+            area_name = coordinator.areas.area_name(area_id)
             self._attr_device_info = area_device_info(
                 coordinator.entry.entry_id,
                 area_id,

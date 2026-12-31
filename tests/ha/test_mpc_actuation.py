@@ -581,7 +581,7 @@ async def test_mpc_module_is_imported_off_the_event_loop(
         await fresh.async_load_mpc()
         assert import_job.call_count == 1
         # Second use reuses the cached module rather than re-importing.
-        assert await fresh._async_mpc_module() is not None  # noqa: SLF001
+        assert await fresh.calibration._async_mpc_module() is not None  # noqa: SLF001
         assert import_job.call_count == 1
 
     assert runtime(fresh, TRV_ENTITY).mpc is not None

@@ -192,7 +192,7 @@ async def test_unreadable_number_is_not_written(
     await select_calibration_mode(hass, config_entry.entry_id, "mpc")
     await set_desired_preset(hass, entity_id_for("climate", config_entry.entry_id))
     await refresh(hass, config_entry)
-    assert await coordinator.async_run_valve_maintenance(dwell=0)
+    assert await coordinator.maintenance.async_run(dwell=0)
     assert calls == []
 
 
