@@ -75,7 +75,7 @@ from .const import (
     VALVE_MAINTENANCE_DWELL_SECONDS,
 )
 from .control.adaptive_bias import effective_bias, update_bias_integral
-from .control.comfort import effective_temperature
+from .control.comfort import dry_bulb_temperature, effective_temperature
 from .control.engine import (
     DeviceDecision,
     DeviceInput,
@@ -803,7 +803,7 @@ class SmartClimateCoordinator(DataUpdateCoordinator[SmartClimateData]):
         if decision.demand is not Demand.HEAT:
             return self._idle_valve_writes(entity_id, ctx)
         if mode == CALIBRATION_MPC:
-            return self._mpc_valve_writes(entity_id, reading.area_temperature, ctx)
+            return self._mpc_valve_writes(entity_id, reading, ctx)
         if mode == CALIBRATION_OFFSET:
             return self._offset_writes(entity_id, reading.area_temperature, adapter)
         return []
@@ -899,19 +899,34 @@ class SmartClimateCoordinator(DataUpdateCoordinator[SmartClimateData]):
         return [self._write_valve(entity_id, number, 0.0)]
 
     def _mpc_valve_writes(
-        self, entity_id: str, area_temp: float | None, ctx: CycleContext
+        self, entity_id: str, reading: DeviceReading, ctx: CycleContext
     ) -> list[Coroutine[Any, Any, None]]:
         """Observe the room, optimise the valve opening, and write it."""
+        area_temp = reading.area_temperature
         number = find_related_number(
             self.hass, entity_id, self._valve_hints_for(entity_id)
         )
         calibration_issue(self.hass, entity_id, "mpc", missing=number is None)
         if number is None or area_temp is None:
             return []
-        return [self._mpc_observe_and_write(entity_id, number, area_temp, ctx)]
+        # The engine stops at a feels-like target, but the model learns sensor
+        # temperatures. Without the conversion, MPC shuts the valve in a dry room
+        # before the engine is satisfied, and the call for heat does not end.
+        target = dry_bulb_temperature(
+            ctx.band.heat_target(ctx.settings.tolerance),
+            reading.area_humidity,
+            use_comfort=ctx.settings.comfort_index_targeting,
+            influence=ctx.settings.comfort_humidity_influence,
+        )
+        return [self._mpc_observe_and_write(entity_id, number, area_temp, target, ctx)]
 
     async def _mpc_observe_and_write(
-        self, entity_id: str, number: str, area_temp: float, ctx: CycleContext
+        self,
+        entity_id: str,
+        number: str,
+        area_temp: float,
+        target: float,
+        ctx: CycleContext,
     ) -> None:
         """Run the MPC math in the executor, then write the valve opening.
 
@@ -947,7 +962,7 @@ class SmartClimateCoordinator(DataUpdateCoordinator[SmartClimateData]):
             return preconditioned_valve_pct(
                 controller,
                 temp=area_temp if estimate is None else estimate,
-                target=ctx.band.heat_target(ctx.settings.tolerance),
+                target=target,
                 outdoor=ambient,
                 series=series,
                 dt=ctx.dt_min,

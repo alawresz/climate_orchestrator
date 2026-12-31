@@ -7,6 +7,7 @@ import pytest
 from custom_components.climate_orchestrator.control.comfort import (
     apparent_temperature,
     dew_point,
+    dry_bulb_temperature,
     effective_temperature,
 )
 
@@ -81,3 +82,21 @@ def test_effective_temperature_defaults_are_full_comfort() -> None:
 def test_dew_point_at_very_low_humidity() -> None:
     """The log guard floor is tiny; 0.5% RH still yields a deep dew point."""
     assert dew_point(20.0, 0.5) == pytest.approx(-44.3196, abs=0.01)
+
+
+@pytest.mark.parametrize("humidity", [None, 0.0, 42.0, 75.0, 100.0])
+@pytest.mark.parametrize("influence", [0.0, 0.5, 1.0, 2.0])
+@pytest.mark.parametrize("target", [7.0, 20.3, 35.0])
+def test_dry_bulb_temperature_inverts_the_effective_one(
+    humidity: float | None, influence: float, target: float
+) -> None:
+    """Over the full settings range, also where the humidity effect is steep."""
+    dry_bulb = dry_bulb_temperature(target, humidity, influence=influence)
+    assert effective_temperature(
+        dry_bulb, humidity, influence=influence
+    ) == pytest.approx(target, abs=1e-3)
+
+
+def test_dry_bulb_temperature_without_comfort_is_the_target() -> None:
+    """With comfort targeting off, the sensor value is the target."""
+    assert dry_bulb_temperature(20.3, 42.0, use_comfort=False) == pytest.approx(20.3)

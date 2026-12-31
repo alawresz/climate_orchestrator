@@ -18,7 +18,12 @@ from pytest_homeassistant_custom_component.common import (
 from custom_components.climate_orchestrator.control.hysteresis import Demand
 from custom_components.climate_orchestrator.control.mpc.controller import MpcController
 from custom_components.climate_orchestrator.coordinator import SmartClimateCoordinator
-from tests.conftest import AC_ENTITY, AREA_TEMP_SENSOR, TRV_ENTITY
+from tests.conftest import (
+    AC_ENTITY,
+    AREA_HUMIDITY_SENSOR,
+    AREA_TEMP_SENSOR,
+    TRV_ENTITY,
+)
 from tests.ha.helpers import (
     expire_offset_interval,
     expire_persist_limiter,
@@ -160,6 +165,48 @@ async def test_leaving_offset_mode_restores_the_calibration(
     await select_calibration_mode(hass, config_entry.entry_id, mode)
     await refresh(hass, config_entry)
     assert written == [-5.0, -2.0]
+
+
+@pytest.mark.parametrize("humidity", ["42", "75"])
+@pytest.mark.parametrize("comfort", [True, False])
+async def test_mpc_aims_where_the_engine_stops(
+    hass: HomeAssistant,
+    config_entry: MockConfigEntry,
+    living_area: str,
+    entity_id_for: Callable[[str, str], str],
+    humidity: str,
+    comfort: bool,
+) -> None:
+    """A valve shut at 20.3 leaves a dry room, which feels like 20.0, heating."""
+    coordinator = await setup_trv_with_number(
+        hass, config_entry, living_area, trv_attrs=_TRV_ATTRS
+    )
+    async_mock_service(hass, "number", "set_value")
+    cid = config_entry.entry_id
+    switch = entity_id_for("switch", f"{cid}_comfort_index_targeting")
+    await hass.services.async_call(
+        "switch",
+        "turn_on" if comfort else "turn_off",
+        {ATTR_ENTITY_ID: switch},
+        blocking=True,
+    )
+    await select_calibration_mode(hass, cid, "mpc")
+    await set_desired_preset(hass, entity_id_for("climate", cid))
+    hass.states.async_set(AREA_HUMIDITY_SENSOR, humidity)
+    hass.states.async_set(AREA_TEMP_SENSOR, "17.0")
+    with patch(
+        "custom_components.climate_orchestrator.control.mpc.controller"
+        ".preconditioned_valve_pct",
+        return_value=50.0,
+    ) as optimise:
+        await refresh(hass, config_entry)
+    target = optimise.call_args.kwargs["target"]
+
+    # Just below MPC's target the engine still wants heat; just above, it stops.
+    for room, demand in ((target - 0.05, Demand.HEAT), (target + 0.05, Demand.IDLE)):
+        hass.states.async_set(AREA_TEMP_SENSOR, f"{room:.2f}")
+        await refresh(hass, config_entry)
+        assert coordinator.last_decisions[TRV_ENTITY].demand is demand
 
 
 async def test_mpc_aims_at_the_offset_band(

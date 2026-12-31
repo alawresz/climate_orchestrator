@@ -61,3 +61,26 @@ def effective_temperature(
         return temp_c
     apparent = apparent_temperature(temp_c, rh_pct)
     return temp_c + influence * (apparent - temp_c)
+
+
+def dry_bulb_temperature(
+    effective_c: float,
+    rh_pct: float | None,
+    *,
+    use_comfort: bool = True,
+    influence: float = 1.0,
+) -> float:
+    """Invert ``effective_temperature`` at a constant relative humidity."""
+    # Bisection, because a fixed-point step diverges in a hot, humid room at a high
+    # influence. Dry air lowers the value by at most 4 degrees times the influence.
+    low, high = effective_c - 50.0, effective_c + 4.0 * influence
+    for _ in range(30):
+        middle = (low + high) / 2.0
+        reached = effective_temperature(
+            middle, rh_pct, use_comfort=use_comfort, influence=influence
+        )
+        if reached < effective_c:
+            low = middle
+        else:
+            high = middle
+    return high

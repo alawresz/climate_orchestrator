@@ -148,6 +148,12 @@ observations are ignored outright.
 
 ## Receding-horizon optimizer
 
+The target is a **sensor** temperature. The engine stops at `heat_target` in
+feels-like degrees, so `control/comfort.py: dry_bulb_temperature` converts it first:
+at 42 % humidity and an influence of 0.5, 20.3 °C feels-like is 20.6 °C on the
+sensor. Without this, the valve shuts too early in a dry room and the call for heat
+does not end.
+
 The hand-rolled coarse/fine grid search is replaced by a scipy bounded
 minimiser (`control/mpc/optimizer.py: optimize_valve`) minimising a quadratic
 tracking cost over a receding horizon (default 6 steps — about 6 minutes
