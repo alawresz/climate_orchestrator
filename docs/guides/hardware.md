@@ -98,5 +98,3 @@ to move it:
   movement then runs every **Valve maintenance interval** days (default 30), but not
   while a room is heating. If no valve number can be found, the integration logs a
   warning and tries again after the next interval.
-
-Next: [Reference](../reference/entities.md)

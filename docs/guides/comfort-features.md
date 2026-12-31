@@ -131,5 +131,3 @@ is older than 3 hours. If no weather entity is configured, a repair notice tells
 
 For the calibration modes, see [Hardware](hardware.md). For the maths, see the
 [MPC deep dive](../internals/mpc.md).
-
-Next: [Hardware](hardware.md)

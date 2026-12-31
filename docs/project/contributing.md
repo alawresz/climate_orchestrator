@@ -47,5 +47,3 @@ uv run --group docs mkdocs serve
   in the same PR.
 
 For the coding style, see [Tooling](tooling.md#ruff-ruleset-rationale).
-
-Next: [Architecture](../internals/architecture.md)

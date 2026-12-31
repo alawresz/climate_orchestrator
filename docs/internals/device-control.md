@@ -162,5 +162,3 @@ While the status is `initializing`, the `no_temperature_source` and `stale_senso
 notices wait. Notices for wrong settings (for example an inverted band) appear
 immediately. `build_snapshot` sets a first status without this rule, and the coordinator
 corrects it.
-
-Next: [Persistence](persistence.md)

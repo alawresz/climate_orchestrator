@@ -134,5 +134,3 @@ climate_orchestrator/
 ├── CHANGELOG.md
 └── README.md
 ```
-
-Next: [Sensing](sensing.md)

@@ -163,5 +163,3 @@ air is dry enough.
 It is 14 °C outside and **outdoor temperature gating** is on. Cooling is blocked,
 because it is colder than 16 °C outside. Heating is allowed, but every room is inside
 the band, so all devices are idle.
-
-Next: [Comfort features](comfort-features.md)

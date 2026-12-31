@@ -132,5 +132,3 @@ default does not need them.
 - **zizmor** checks the workflows. Each accepted finding has a comment with the reason.
 - The release job runs only if `head_repository == github.repository`.
 - Each release has a build provenance (see [Releases](releases.md)).
-
-Next: [Releases](releases.md)

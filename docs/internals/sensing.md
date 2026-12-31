@@ -88,5 +88,3 @@ template or group helper on top of an FP300 does not get the correction.
 
 For offline devices and the status sensor, see
 [Device control](device-control.md#availability-and-graceful-degradation).
-
-Next: [Control model](control-model.md)

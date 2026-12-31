@@ -9,6 +9,7 @@ edit_uri: edit/main/docs/
 
 theme:
   name: material
+  custom_dir: docs-overrides
   logo: assets/icon.svg
   favicon: assets/icon.svg
   features:
@@ -19,6 +20,8 @@ theme:
     - navigation.footer
     - navigation.instant # SPA-style page loads (no full reload per page)
     - navigation.instant.progress
+    - navigation.instant.prefetch
+    - navigation.indexes
     - toc.follow # the TOC sidebar tracks the reading position
     - search.suggest
     - search.highlight
@@ -46,6 +49,9 @@ theme:
     repo: fontawesome/brands/github
 
 plugins:
+  - mike:
+      # Search engines otherwise rank old versions next to the current one.
+      canonical_version: latest
   - search # declared explicitly: a plugins key replaces the implicit default
   - privacy # self-host external assets (the theme's Google Fonts), no 3rd-party calls
   - git-revision-date-localized:
@@ -118,27 +124,28 @@ nav:
       - Entities & settings: reference/entities.md
       - Troubleshooting: reference/troubleshooting.md
       - Known limitations: reference/limitations.md
-  - Internals:
-      - Architecture: internals/architecture.md
-      - Sensing & aggregation: internals/sensing.md
-      - Control model: internals/control-model.md
-      - MPC deep dive: internals/mpc.md
-      - Device control: internals/device-control.md
-      - Persistence & lifecycle: internals/persistence.md
-  - Project:
-      - Testing & quality: project/testing.md
-      - Tooling & CI: project/tooling.md
-      - Releases: project/releases.md
-      - Changelog: project/changelog.md
-      - Contributing: project/contributing.md
-      - Adding hardware support: project/adding-hardware.md
-  - Decisions:
-      - Overview: decisions/index.md
-      - "ADR-0001: Device profiles": decisions/0001-device-profiles.md
-      - "ADR-0002: Pure control core": decisions/0002-pure-control-core.md
-      - "ADR-0003: Area sensor resolution": decisions/0003-area-sensor-resolution.md
-      - "ADR-0004: TRV calibration & MPC": decisions/0004-trv-calibration-mpc.md
-      - "ADR-0005: Store schema versioning": decisions/0005-store-schema-versioning.md
-      - "ADR-0006: Version & packaging gates": decisions/0006-version-and-packaging-gates.md
-      - "ADR-0007: GitHub App release": decisions/0007-github-app-release.md
-      - "ADR-0011: Per-area climate entities": decisions/0011-per-area-climate-entities.md
+  - Development:
+      - Internals:
+          - Architecture: internals/architecture.md
+          - Sensing & aggregation: internals/sensing.md
+          - Control model: internals/control-model.md
+          - MPC deep dive: internals/mpc.md
+          - Device control: internals/device-control.md
+          - Persistence & lifecycle: internals/persistence.md
+      - Project:
+          - Contributing: project/contributing.md
+          - Testing & quality: project/testing.md
+          - Tooling & CI: project/tooling.md
+          - Releases: project/releases.md
+          - Changelog: project/changelog.md
+          - Adding hardware support: project/adding-hardware.md
+      - Decisions:
+          - decisions/index.md
+          - "ADR-0001: Device profiles": decisions/0001-device-profiles.md
+          - "ADR-0002: Pure control core": decisions/0002-pure-control-core.md
+          - "ADR-0003: Area sensor resolution": decisions/0003-area-sensor-resolution.md
+          - "ADR-0004: TRV calibration & MPC": decisions/0004-trv-calibration-mpc.md
+          - "ADR-0005: Store schema versioning": decisions/0005-store-schema-versioning.md
+          - "ADR-0006: Version & packaging gates": decisions/0006-version-and-packaging-gates.md
+          - "ADR-0007: GitHub App release": decisions/0007-github-app-release.md
+          - "ADR-0011: Per-area climate entities": decisions/0011-per-area-climate-entities.md

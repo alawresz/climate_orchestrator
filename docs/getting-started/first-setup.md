@@ -90,5 +90,3 @@ For the full list, see the [reference](../reference/entities.md).
 - [Comfort features](../guides/comfort-features.md): presets, boost, room offsets and
   weather features.
 - [Reference](../reference/entities.md): every entity and setting, with defaults.
-
-Next: [How it controls](../guides/how-it-controls.md)

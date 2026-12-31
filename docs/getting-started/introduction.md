@@ -77,5 +77,3 @@ and offset writes are **not yet validated on real devices**, so use the default
 
     Keep an independent way to heat and cool your home until the integration has
     proven itself in your setup.
-
-Next: [Installation](installation.md)

@@ -236,5 +236,3 @@ The plain values are always in the attributes `dry_bulb_temperature`,
     from `target_temp_high`. Otherwise it would shift the already shifted edge again in
     every cycle. `set_temperature` also stores the *base* band. If the user moves the cool
     setpoint while a shift is active, it changes to `new base + current shift`.
-
-Next: [MPC](mpc.md)

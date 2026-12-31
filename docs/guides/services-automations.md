@@ -114,5 +114,3 @@ automation:
     You can also use the [binary sensors](../reference/entities.md#binary-sensors)
     (Window open, Frost protection active, Dehumidifying) and the diagnostic sensors in
     dashboards and automations.
-
-Next: [Troubleshooting](../reference/troubleshooting.md)

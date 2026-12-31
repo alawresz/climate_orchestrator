@@ -65,7 +65,7 @@ jobs:
             fi
           }
           classify code '^(custom_components|tests|\.github/workflows)/|^(pyproject\.toml|uv\.lock|\.pre-commit-config\.yaml)$'
-          classify docs '^docs/|^(mkdocs\.yml|README\.md|CHANGELOG\.md)$'
+          classify docs '^docs(-overrides)?/|^(mkdocs\.yml|README\.md|CHANGELOG\.md)$'
           classify integration '^custom_components/|^hacs\.json$'
 
   lint:

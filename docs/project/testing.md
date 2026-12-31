@@ -109,5 +109,3 @@ test or a new entry. The full names start with
     The number in a mutant name is its position in the function. If you edit a function,
     its mutants get new numbers. Check them again, because a survivor with a new number can
     also be a new problem.
-
-Next: [Tooling](tooling.md)

@@ -154,5 +154,3 @@ from the regular 60-second cycle or from the end of a boost has no cause there.
 | Window open             | On when a window or door is open in a managed area. The attributes list the areas. |
 | Frost protection active | On when frost protection heats a room.                                             |
 | Dehumidifying           | On when the dew-point guard runs an AC in dry mode.                                |
-
-Next: [Services & automations](../guides/services-automations.md)

@@ -115,5 +115,3 @@ temperature. The plain reading is in the `dry_bulb_temperature` attribute.
 **MPC mode isn't doing anything yet.**
 After the installation or a learning reset, MPC needs a few hours of heating to learn the
 room. The *MPC learning status* sensor changes from `learning` to `ready`.
-
-Next: [Known limitations](limitations.md)

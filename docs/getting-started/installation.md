@@ -69,5 +69,3 @@ keeps your settings and the learned state (MPC models and adaptive values).
    [the values from before](../guides/hardware.md#driving-the-radiators-trv-calibration-modes).
    Make sure that the TRVs are online when you delete the entry. If one is offline,
    the log names the numbers to set by hand.
-
-Next: [First setup](first-setup.md)

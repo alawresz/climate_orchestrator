@@ -176,5 +176,3 @@ A coordinator `Store` keeps the learned parameters, the samples and the filter s
   and the variance is limited. Python `json` accepts NaN and Infinity, so a damaged store
   can contain them.
 - The valve opening is always limited to 0 to 100 %.
-
-Next: [Device control](device-control.md)

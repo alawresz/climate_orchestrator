@@ -86,5 +86,3 @@ limits:
 - **Window timers:** each cycle removes the timers of areas that no longer exist.
 - **Forecast:** at most `_FORECAST_MAX_HOURS` hours are kept.
 - **Slope samples:** the deque has a `maxlen`.
-
-Next: [Testing](../project/testing.md)

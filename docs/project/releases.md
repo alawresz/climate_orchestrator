@@ -62,5 +62,3 @@ root or if its `version` is not the same as the tag.
 - HACS installs the same zip, because `hacs.json` sets `zip_release` and `filename`.
 
 For the security of the release job, see [Tooling](tooling.md#supply-chain-notes).
-
-Next: [Contributing](contributing.md)
