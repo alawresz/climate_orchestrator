@@ -15,6 +15,9 @@ from pytest_homeassistant_custom_component.common import (
     async_mock_service,
 )
 
+from custom_components.climate_orchestrator.control.comfort import (
+    effective_temperature,
+)
 from custom_components.climate_orchestrator.control.hysteresis import Demand
 from custom_components.climate_orchestrator.control.mpc.controller import MpcController
 from custom_components.climate_orchestrator.coordinator import SmartClimateCoordinator
@@ -317,6 +320,7 @@ async def test_offset_mode_writes_calibration_number(
         trv_attrs={"current_temperature": 18.0},
     )
 
+    hass.states.async_set(AREA_HUMIDITY_SENSOR, "unavailable")
     set_value = async_mock_service(hass, "number", "set_value")
     cid = config_entry.entry_id
     await select_calibration_mode(hass, cid, "offset")
@@ -373,7 +377,10 @@ async def _setup_offset_heating(
     config_entry: MockConfigEntry,
     living_area: str,
 ) -> SmartClimateCoordinator:
-    """Set up an offset-mode TRV in a cold room (17.0) with the system on."""
+    """Set up an offset-mode TRV in a cold room (17.0) with the system on.
+
+    Without a humidity reading, the room feels like its sensor value.
+    """
     coordinator = await setup_trv_with_number(
         hass,
         config_entry,
@@ -382,6 +389,7 @@ async def _setup_offset_heating(
         trv_attrs={"current_temperature": 22.0},
     )
     hass.states.async_set(AREA_TEMP_SENSOR, "17.0")
+    hass.states.async_set(AREA_HUMIDITY_SENSOR, "unavailable")
     await select_calibration_mode(hass, config_entry.entry_id, "offset")
     return coordinator
 
@@ -403,6 +411,33 @@ async def test_offset_mode_settles_after_one_write(
     for _ in range(6):
         await refresh(hass, config_entry)
     assert written == [-5.0]
+
+
+async def test_offset_mode_feeds_the_feels_like_temperature(
+    hass: HomeAssistant,
+    config_entry: MockConfigEntry,
+    living_area: str,
+    entity_id_for: Callable[[str, str], str],
+) -> None:
+    """In a dry room the TRV must not reach its setpoint before the engine does."""
+    await _setup_offset_heating(hass, config_entry, living_area)
+    hass.states.async_set(AREA_HUMIDITY_SENSOR, "30")
+    written = _emulate_calibrated_trv(hass, raw=22.0)
+    await set_desired_preset(hass, entity_id_for("climate", config_entry.entry_id))
+    await refresh(hass, config_entry)
+    settings = config_entry.runtime_data.current_settings()
+    feels_like = effective_temperature(
+        17.0, 30.0, influence=settings.comfort_humidity_influence
+    )
+    assert feels_like < 16.5
+    assert hass.states.get(TRV_ENTITY).attributes[
+        "current_temperature"
+    ] == pytest.approx(feels_like, abs=0.1)
+
+    # A small humidity change stays below the write limit, to save the battery.
+    hass.states.async_set(AREA_HUMIDITY_SENSOR, "33")
+    await refresh(hass, config_entry)
+    assert len(written) == 1
 
 
 @pytest.mark.parametrize(("room", "expected"), [("17.4", []), ("17.6", [-4.4])])

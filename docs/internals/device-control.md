@@ -67,7 +67,9 @@ default), `mpc` (drive valve via MPC), `offset` (bias local temperature).
   its internal loop keeps the valve open until the *room* reaches target. Used
   when valve control is unavailable or as a complement. The TRV's reported
   temperature already includes the active calibration, so the new value is
-  `active + (area − reported)`. A write needs a change of `OFFSET_MIN_CHANGE`,
+  `active + (area − reported)`. `area` is the feels-like temperature, the one that
+  the engine stops on. The humidity thus moves the throttled calibration, and the
+  setpoint stays fixed. A write needs a change of `OFFSET_MIN_CHANGE`,
   the interval `OFFSET_MIN_INTERVAL_SECONDS`, and a TRV reading that changed
   after the last write. Without the last condition, a slow report would add the
   same error two times.

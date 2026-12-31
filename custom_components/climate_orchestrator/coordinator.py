@@ -805,7 +805,7 @@ class SmartClimateCoordinator(DataUpdateCoordinator[SmartClimateData]):
         if mode == CALIBRATION_MPC:
             return self._mpc_valve_writes(entity_id, reading, ctx)
         if mode == CALIBRATION_OFFSET:
-            return self._offset_writes(entity_id, reading.area_temperature, adapter)
+            return self._offset_writes(entity_id, reading, ctx, adapter)
         return []
 
     @callback
@@ -1008,9 +1008,23 @@ class SmartClimateCoordinator(DataUpdateCoordinator[SmartClimateData]):
         mpc_poor_fit_issue(self.hass, entity_id, active=False)
 
     def _offset_writes(
-        self, entity_id: str, area_temp: float | None, adapter: ClimateAdapter
+        self,
+        entity_id: str,
+        reading: DeviceReading,
+        ctx: CycleContext,
+        adapter: ClimateAdapter,
     ) -> list[Coroutine[Any, Any, None]]:
-        """Write the local-calibration offset so the TRV sees the area temp."""
+        """Write the local-calibration offset so the TRV sees the area temp.
+
+        It sees the feels-like value, because the engine stops on that one. The
+        humidity then moves the throttled calibration and not the setpoint.
+        """
+        # Only for a room with its own sensor: the home average is another room's.
+        area_temp = (
+            None
+            if reading.area_temperature is None
+            else self._room_effective(reading, ctx)
+        )
         number = find_related_number(
             self.hass, entity_id, self._calibration_hints_for(entity_id)
         )

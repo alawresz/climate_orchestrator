@@ -15,9 +15,10 @@ mode** select chooses how Climate Orchestrator handles that:
   inherits the TRV's sensor bias. The recommended starting point.
 
 - **`offset`.** Climate Orchestrator writes the TRV's `local_temperature_calibration`
-  with `active calibration + (room sensor − TRV's own reading)`, so the TRV's
+  with `active calibration + (room temperature − TRV's own reading)`, so the TRV's
   internal loop regulates to the **room** temperature instead of the air next to
-  the radiator. To save the TRV battery, it writes only when the correction moves
+  the radiator. With feels-like control on, the room temperature is the feels-like
+  one. To save the TRV battery, it writes only when the correction moves
   by 0.5 °C or more, and at most once every 5 minutes.
 
 - **`mpc` (Model Predictive Control).** Climate Orchestrator learns each room and drives

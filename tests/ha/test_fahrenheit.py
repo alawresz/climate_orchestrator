@@ -24,7 +24,12 @@ from custom_components.climate_orchestrator.const import (
 )
 from custom_components.climate_orchestrator.control.hysteresis import Demand
 from custom_components.climate_orchestrator.devices.adapter import ClimateAdapter
-from tests.conftest import AC_ENTITY, AREA_TEMP_SENSOR, TRV_ENTITY
+from tests.conftest import (
+    AC_ENTITY,
+    AREA_HUMIDITY_SENSOR,
+    AREA_TEMP_SENSOR,
+    TRV_ENTITY,
+)
 from tests.ha.helpers import (
     forecast_cache,
     refresh,
@@ -249,6 +254,7 @@ async def test_offset_is_written_in_the_unit_of_its_number(
     )
     hass.states.async_set(CALIBRATION, before, attrs)
     hass.states.async_set(AREA_TEMP_SENSOR, "62.6", FAHRENHEIT)
+    hass.states.async_set(AREA_HUMIDITY_SENSOR, "unavailable")
     set_value = async_mock_service(hass, "number", "set_value")
     await select_calibration_mode(hass, config_entry.entry_id, "offset")
     await set_desired_preset(hass, entity_id_for("climate", config_entry.entry_id))
