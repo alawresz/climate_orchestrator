@@ -2,6 +2,17 @@
 
 <!-- version list -->
 
+## v0.36.0 (2026-12-31)
+
+### Features
+
+- Expose MPC relative_fit_error on sensor and diagnostics
+  ([`a6471c7`](https://github.com/alawresz/climate_orchestrator/commit/a6471c74c9c0b76c48dfdb0f402294f0f1fbc3fc))
+
+- Propagate triggering context to activity log and device calls
+  ([`d6cacd5`](https://github.com/alawresz/climate_orchestrator/commit/d6cacd5273e1dc7199dad499c91e8667ce3c2285))
+
+
 ## v0.35.3 (2026-12-31)
 
 ### Bug Fixes
