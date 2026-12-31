@@ -67,3 +67,15 @@ in [ADR-0003](0003-area-sensor-resolution.md) and
   3.14, so the source target and the dev interpreter are now the same.
 - **Downgrade signal.** `UnsupportedStorageVersionError` exists from HA 2026.3, so
   the import fallback in `persistence.py` is gone.
+
+## Update (2026-12): the HA floor is 2026.11
+
+This replaces the 2026.3 floor above.
+
+- **The test package.** `pytest-homeassistant-custom-component` is discontinued. Its official
+  replacement, `pytest-homeassistant`, starts at HA 2026.11. An older floor needs a second,
+  dead test package, and two tests already failed on 2026.3.
+- **Less compatibility code.** The `via_device` link, the climate property names without
+  `native_`, and `voluptuous` are gone.
+- **Effect on users.** HACS refuses to install a new version on a Home Assistant older than
+  2026.11. Those users stay on 0.37.0.

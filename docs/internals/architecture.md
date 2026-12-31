@@ -6,7 +6,7 @@ Climate Orchestrator has one master `climate` entity that controls all radiator 
 sensors, decides for each device, and sends the commands.
 
 - **Domain:** `climate_orchestrator`
-- **Minimum Home Assistant:** 2026.3
+- **Minimum Home Assistant:** 2026.11
 
 ## Target hardware
 
@@ -90,7 +90,7 @@ climate_orchestrator/
 │       ├── const.py               # domain, defaults, presets, tuning constants
 │       ├── models.py              # SmartClimateData, DeviceReading, Band, Status (pure value objects)
 │       ├── config_flow.py         # config + options flow (TRVs/ACs, outdoor sensor, weather entity, hints)
-│       ├── brand/                 # in-integration icon.png/icon@2x.png (HA >= 2026.3 local brands)
+│       ├── brand/                 # in-integration icon.png/icon@2x.png
 │       ├── coordinator.py         # SmartClimateCoordinator: snapshot + control cycle + persistence
 │       ├── runtime.py             # DeviceRuntime, AreaControlState, CycleContext
 │       ├── areas.py               # AreaControl: room mute/boost, membership, master + room bands

@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-from typing import Any, cast
-
 from homeassistant.core import callback
 from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
@@ -11,10 +9,6 @@ from homeassistant.util import slugify
 
 from .const import AREA_MODEL, DEFAULT_TITLE, DOMAIN, MANUFACTURER, MODEL
 from .coordinator import SmartClimateCoordinator
-
-# HA 2026.x deprecated ``via_device`` on DeviceInfo in favour of ``via_device_id``;
-# keep the legacy key for the HA 2026.3 floor (hacs.json).
-_SUPPORTS_VIA_DEVICE_ID = "via_device_id" in DeviceInfo.__annotations__
 
 
 def hub_device_info(entry_id: str) -> DeviceInfo:
@@ -57,11 +51,8 @@ def area_device_info(
         model=AREA_MODEL,
         suggested_area=area_name,
     )
-    if _SUPPORTS_VIA_DEVICE_ID:
-        if hub_device_id is not None:
-            info["via_device_id"] = hub_device_id
-    else:
-        cast("dict[str, Any]", info)["via_device"] = (DOMAIN, entry_id)
+    if hub_device_id is not None:
+        info["via_device_id"] = hub_device_id
     return info
 
 

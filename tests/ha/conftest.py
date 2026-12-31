@@ -2,8 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable, Generator
-from unittest.mock import PropertyMock, patch
+from collections.abc import Callable
 
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import area_registry as ar
@@ -27,29 +26,10 @@ from tests.conftest import (
 
 
 @pytest.fixture(autouse=True)
-def auto_enable_disabled_entities() -> Generator[None]:
-    """Create default-disabled entities (runtime/cycle counters) in tests.
-
-    Inlined from HA core's ``entity_registry_enabled_by_default`` fixture,
-    because the old test package that tests the HA floor does not ship it.
-    """
-    with patch(
-        "homeassistant.helpers.entity.Entity.entity_registry_enabled_default",
-        return_value=True,
-        new_callable=PropertyMock,
-    ):
-        yield
-
-
-@pytest.fixture(autouse=True)
-def auto_enable_custom_integrations(
-    enable_custom_integrations: None,  # noqa: ARG001 - fixture wired by name
+def auto_enable_disabled_entities(
+    entity_registry_enabled_by_default: None,
 ) -> None:
-    """Enable loading of custom integrations in every test.
-
-    Current HA does this by default. The HA floor in ha-dev.yml does not.
-    """
-    return
+    """Create default-disabled entities (runtime/cycle counters) in tests."""
 
 
 @pytest.fixture

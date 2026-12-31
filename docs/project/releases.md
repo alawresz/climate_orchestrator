@@ -10,7 +10,7 @@ change in each release would make `uv lock --check` fail in CI.
 ```mermaid
 flowchart LR
     FB["push to feat/* or fix/*"] --> CI1["CI green"]
-    CI1 --> RC["prerelease vX.Y.Z-rc.N<br>(HACS: enable beta versions)"]
+    CI1 --> RC["prerelease vX.Y.Z-rc.N<br>(Marketplace: include pre-releases)"]
     MM["merge to main"] --> CI2["CI green"]
     CI2 --> REL["release workflow<br>(same-repo guard)"]
     REL --> PSR["semantic-release<br>version bump · changelog · tag"]
@@ -30,7 +30,7 @@ flowchart LR
 PSR releases from the branch on which it runs (`[tool.semantic_release.branches]`):
 
 - **A push to a `feat/*` or `fix/*` branch** makes an `X.Y.Z-rc.N` **prerelease** when CI is
-  green. To install it, testers turn on *Show beta versions* in HACS.
+  green. To install it, testers select **Include pre-releases** in the Marketplace.
 - **A merge into `main`** makes the stable `X.Y.Z` release.
 
 For a prerelease, PSR also commits the version and the tag to the feature branch. The

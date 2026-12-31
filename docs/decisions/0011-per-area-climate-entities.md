@@ -36,10 +36,10 @@ not an independent thermostat.
 - **Hub device** (`identifiers={(DOMAIN, entry_id)}`): the master, all global settings and
   sensors, and the diagnostics of devices without an area.
 - **Area device** (`identifiers={(DOMAIN, f"{entry_id}_area_{area_id}")}`). It has
-  `suggested_area=area_name` and a link to the hub: `via_device_id` on newer Home Assistant
-  versions, and `via_device` on 2026.3. Its name is `f"{area_name} Thermostat"`, because the
-  friendly name, which HomeKit and notifications use, does not contain the area. Newer versions
-  also put the area before a generated entity ID, so the entities suggest their own ID. It has:
+  `suggested_area=area_name` and a link to the hub (`via_device_id`). Its name is
+  `f"{area_name} Thermostat"`, because the friendly name, which HomeKit and notifications use,
+  does not contain the area. Home Assistant also puts the area before a generated entity ID, so
+  the entities suggest their own ID. It has:
     - **The room climate entity** (`unique_id=f"{entry_id}_area_climate_{area_id}"`). With
       `_attr_name=None`, its ID does not collide with a physical entity such as
       `climate.kitchen`.

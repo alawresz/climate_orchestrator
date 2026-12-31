@@ -103,23 +103,20 @@ jobs:
         uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           python-version: "3.14"
-      - name: pytest against HA 2026.3 (the hacs.json floor)
+      - name: pytest against HA 2026.11 (the hacs.json floor)
         # The lockfile targets current HA, so this builds an ephemeral unlocked
-        # env instead. pytest-homeassistant starts at HA 2026.11, so the floor
-        # needs its predecessor: 0.13.320 is the last build pinned to HA 2026.3.x.
-        # Only the module name differs, hence the sed.
+        # env instead. Before 2026.12 only the `bluetooth` extra pins habluetooth,
+        # and the newest one breaks the `hass` fixture.
         env:
           HYPOTHESIS_PROFILE: ci
-        run: |
-          grep -rl pytest_homeassistant tests \
-            | xargs sed -i 's/pytest_homeassistant/&_custom_component/g'
-          uv run --no-project --python 3.14 \
-            --with "pytest-homeassistant-custom-component==0.13.320" \
-            --with "scipy>=1.11" \
-            --with "hypothesis>=6.0" \
-            --with "pytest-randomly>=3.15" \
-            --with "pytest-timeout>=2.3" \
-            pytest --timeout=120
+        run: >-
+          uv run --no-project --python 3.14
+          --with "pytest-homeassistant[bluetooth]==2026.11.0"
+          --with "scipy>=1.11"
+          --with "hypothesis>=6.0"
+          --with "pytest-randomly>=3.15"
+          --with "pytest-timeout>=2.3"
+          pytest --timeout=120
       - name: File a tracking issue on failure
         if: failure()
         env:

@@ -17,7 +17,7 @@ from homeassistant.config_entries import (
 from homeassistant.core import callback
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers import selector
-import voluptuous as vol
+import probatio as vol
 
 from .const import (
     CONF_AC_DRAIN_SENSOR,
@@ -154,10 +154,9 @@ class SmartClimateConfigFlow(ConfigFlow, domain=DOMAIN):
             else:
                 return self.async_create_entry(title=DEFAULT_TITLE, data=user_input)
 
-        # HA 2026.10+ types this as probatio, which older supported HA does not ship.
         return self.async_show_form(
             step_id="user",
-            data_schema=_build_schema(user_input or {}, []),  # type: ignore[arg-type]
+            data_schema=_build_schema(user_input or {}, []),
             errors=errors,
         )
 
@@ -194,8 +193,6 @@ class SmartClimateOptionsFlow(OptionsFlow):
         ]
         return self.async_show_form(
             step_id="init",
-            data_schema=_build_schema(  # type: ignore[arg-type]
-                user_input or current, own_climates
-            ),
+            data_schema=_build_schema(user_input or current, own_climates),
             errors=errors,
         )

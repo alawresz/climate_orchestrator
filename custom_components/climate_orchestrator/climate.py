@@ -38,7 +38,7 @@ from homeassistant.helpers.event import async_call_later
 from homeassistant.helpers.restore_state import RestoredExtraData, RestoreEntity
 from homeassistant.helpers.temperature import display_temp
 from homeassistant.util import dt as dt_util
-import voluptuous as vol
+import probatio as vol
 
 from .const import (
     AREA_BAND_OFFSET_LIMIT,
@@ -1128,18 +1128,3 @@ class SmartClimateAreaClimateEntity(_OrchestratedClimateEntity):
 
     def _on_boost_direction_change(self, direction: str | None) -> None:
         self.coordinator.areas.set_area_boost(self._area_id, direction)
-
-
-# HA before 2026.12 reads the unprefixed names. Newer HA deprecates them and stops
-# reading them in 2027.11, so they must not exist there. Bind on each concrete
-# subclass so subclass overrides (like ``native_current_temperature``) resolve.
-if not hasattr(ClimateEntity, "native_target_temperature"):
-    for _cls in (SmartClimateClimateEntity, SmartClimateAreaClimateEntity):
-        for _name in (
-            "temperature_unit",
-            "current_temperature",
-            "target_temperature",
-            "target_temperature_low",
-            "target_temperature_high",
-        ):
-            setattr(_cls, _name, getattr(_cls, f"native_{_name}"))

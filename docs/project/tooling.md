@@ -101,7 +101,7 @@ the next successful run.
 
 - **`links.yml`** checks the external links in the docs, the README and the templates.
 - **`ha-dev.yml`** runs the tests with the newest *pre-release* of Home Assistant (also mypy)
-  and with the **oldest supported version** (now 2026.3). If the second one fails, fix the code
+  and with the **oldest supported version** (now 2026.11). If the second one fails, fix the code
   or increase the minimum version.
 
 ### Other workflows

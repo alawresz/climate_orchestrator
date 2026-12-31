@@ -39,14 +39,13 @@ is no YAML configuration.
 ## Installation
 
 Via the [Marketplace](https://www.home-assistant.io/integrations/marketplace/)
-(Home Assistant 2026.11 or newer) or [HACS](https://hacs.xyz/) (older versions):
+(Home Assistant 2026.11 or newer):
 
-[![Open your Home Assistant instance and open this repository in the Marketplace or HACS.](https://my.home-assistant.io/badges/hacs_repository.svg)](https://my.home-assistant.io/redirect/hacs_repository/?owner=alawresz&repository=climate_orchestrator&category=integration)
+[![Open your Home Assistant instance and open this repository in the Marketplace.](https://my.home-assistant.io/badges/hacs_repository.svg)](https://my.home-assistant.io/redirect/hacs_repository/?owner=alawresz&repository=climate_orchestrator&category=integration)
 
-1. Click the button above. It opens the Marketplace on Home Assistant 2026.11 or
-   newer, and HACS on older versions. The Marketplace needs a GitHub connection
-   to add this repository.
-2. Install **Climate Orchestrator**. With HACS, also restart Home Assistant.
+1. Click the button above. The Marketplace needs a GitHub connection to add this
+   repository.
+2. Install **Climate Orchestrator**.
 3. Go to **Settings → Devices & Services → Add Integration → Climate Orchestrator**
    and select your TRV and AC `climate` entities.
 

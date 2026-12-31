@@ -61,7 +61,7 @@ own room. This page lists the features. To start now, go to
 
 ## Requirements
 
-- Home Assistant `2026.3` or newer.
+- Home Assistant `2026.11` or newer.
 - `scipy`. Home Assistant installs it at the first setup.
 - A temperature sensor on the **area** of each managed device, under *Related
   sensors*. A humidity sensor is optional. Without a temperature sensor, the device
