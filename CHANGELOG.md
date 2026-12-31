@@ -2,6 +2,35 @@
 
 <!-- version list -->
 
+## v0.35.3 (2026-12-31)
+
+### Bug Fixes
+
+- Aim MPC at the feels-like target
+  ([`cff9907`](https://github.com/alawresz/climate_orchestrator/commit/cff99071854c4c0b4756a6223471f048265f2023))
+
+- Feed the TRV the feels-like temperature in offset mode
+  ([`b0478bd`](https://github.com/alawresz/climate_orchestrator/commit/b0478bdd26980d5ff441fe5e872d882e1fc160b6))
+
+### Chores
+
+- Bump codecov/codecov-action from 7.1.1 to 7.2.0 in the github-actions group
+  ([#107](https://github.com/alawresz/climate_orchestrator/pull/107),
+  [`47154ef`](https://github.com/alawresz/climate_orchestrator/commit/47154ef9753047072f2d90fd446d1e282e4d95c2))
+
+- Bump mdformat-mkdocs from 5.3.0 to 6.0.2
+  ([#109](https://github.com/alawresz/climate_orchestrator/pull/109),
+  [`0b7b4d8`](https://github.com/alawresz/climate_orchestrator/commit/0b7b4d8e39f1de680db483bc9b822dfdccc14202))
+
+- Bump pytest-randomly from 4.1.0 to 5.1.0
+  ([#108](https://github.com/alawresz/climate_orchestrator/pull/108),
+  [`881882c`](https://github.com/alawresz/climate_orchestrator/commit/881882c44194402a1ab5d683dac51b275ec65672))
+
+- Bump the python-tooling group with 2 updates
+  ([#106](https://github.com/alawresz/climate_orchestrator/pull/106),
+  [`0709504`](https://github.com/alawresz/climate_orchestrator/commit/0709504bdda715b30163116165c9d7f0ebc83ffc))
+
+
 ## v0.35.2 (2026-12-30)
 
 ### Bug Fixes
