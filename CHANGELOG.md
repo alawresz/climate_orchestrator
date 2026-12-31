@@ -2,6 +2,29 @@
 
 <!-- version list -->
 
+## v0.37.0 (2026-12-31)
+
+### Bug Fixes
+
+- Correct room and master thermostat control and restore
+  ([`ff0a7ce`](https://github.com/alawresz/climate_orchestrator/commit/ff0a7cea70ad672476f4afa4e10da2290ec4c3a3))
+
+### Documentation
+
+- Shorten the sidebar and warn on old versions
+  ([`fe32ce3`](https://github.com/alawresz/climate_orchestrator/commit/fe32ce3603dae2e9bec0a2b759d5983ff1a7c359))
+
+### Features
+
+- Add offset-backed per-area climate entities
+  ([`604e419`](https://github.com/alawresz/climate_orchestrator/commit/604e419daa06e91e2c068f6e7795ce0f56d69759))
+
+### Refactoring
+
+- Split the coordinator into areas, calibration and maintenance
+  ([`23ef12a`](https://github.com/alawresz/climate_orchestrator/commit/23ef12ad24a0f925d41514bd3b2755b4c249f640))
+
+
 ## v0.36.0 (2026-12-31)
 
 ### Features
